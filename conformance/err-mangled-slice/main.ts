@@ -1,0 +1,6 @@
+import * as b from "@buldoz-dev/buldoz";
+
+const { fake } = b.providers;
+
+const src = new fake.Tagged("src", { name: "src" });
+new fake.Parent("p", { description: `${src.arn}`.slice(0, 5) });

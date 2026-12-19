@@ -16,7 +16,7 @@
 import { BuldozError } from "./errors.ts";
 import { digest } from "./jcs.ts";
 import { here } from "./origin.ts";
-import { anySensitive, type Marks, Output, setApply, stripPrivate, toIR } from "./output.ts";
+import { anySensitive, jsonText, type Marks, Output, setApply, stripPrivate, toIR } from "./output.ts";
 import { call, type Json, program } from "./state.ts";
 
 const HINT =
@@ -149,7 +149,7 @@ export function resolveKnown(ir: Json): [boolean, Json] {
     for (const part of ir.parts) {
       const [known, value] = typeof part === "string" ? [true, part] : resolveKnown(part);
       if (!known) return [false, null];
-      text += typeof value === "string" ? value : JSON.stringify(value);
+      text += typeof value === "string" ? value : jsonText(value); // 01: json.dumps spacing
     }
     return [true, text];
   }

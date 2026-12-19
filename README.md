@@ -1,7 +1,84 @@
 # Buldoz for JavaScript and TypeScript
 
-The TypeScript/JavaScript front-end for [Buldoz](https://buldoz.dev), a fast infrastructure-as-code engine: write programs in TypeScript or JavaScript, Buldoz plans and applies them.
+The TypeScript/JavaScript front-end for [Buldoz](https://buldoz.dev), a fast infrastructure-as-code engine:
+write programs in TypeScript or JavaScript, Buldoz plans and applies them.
 
-Work in progress — not usable yet. Package: `@buldoz-dev/buldoz` (not published). Synth runs on Deno, sandboxed.
+Work in progress. Package: `@buldoz-dev/buldoz` (not published). Synth runs on Deno, sandboxed.
 
-See [buldoz-dev/buldoz](https://github.com/buldoz-dev/buldoz) for the engine and specs, and [buldoz-dev/buldoz-python](https://github.com/buldoz-dev/buldoz-python) for the Python front-end.
+See [buldoz-dev/buldoz](https://github.com/buldoz-dev/buldoz) for the engine and specs (the front-end contract
+is `docs/specs/m0/12-frontend.md`), and
+[buldoz-dev/buldoz-python](https://github.com/buldoz-dev/buldoz-python) for the Python front-end.
+
+## A program
+
+```ts
+import * as b from "@buldoz-dev/buldoz";
+
+const { fake } = b.providers; // one namespace per registry of the project: b.providers.aws.s3.Bucket, …
+
+const stage = new b.Config().require("stage");
+const dlq = new fake.Tagged("orders-dlq", { name: `${stage}-orders-dlq` });
+const orders = new fake.Tagged("orders", { name: `${stage}-orders`, tags: { team: "core" } }, {
+  protect: stage === "prod",
+});
+new fake.Named("orders-policy", {
+  name: `${stage}-orders-policy`,
+  policy: { Statement: [{ Effect: "Allow", Resource: dlq.arn }] },
+  target: b.interpolate`https://${orders.endpoint}/hook`,
+});
+b.export("orders_arn", orders.arn);
+```
+
+`buldoz.toml`: `[project] runtime = "deno"`, `entry = "main.ts"`; the program's `deno.json` maps
+`@buldoz-dev/buldoz` (and `@buldoz-dev/buldoz/synth`) to this package.
+
+- Resource classes are built at runtime from the registry bundles the engine passes to synth (no generated
+  classes): `new ns.Type(name, args, opts)`; CloudFormation-style types are `ns.<service>.Type`
+  (`aws.s3.Bucket`, `aws.lambda.Function`). Properties are camelCase (the registry's names, as Pulumi's
+  TypeScript SDKs spell them); registry names are accepted too.
+- Options as in Pulumi (`protect`, `dependsOn`, `ignoreChanges`, `provider`, `parent`, `aliases`, `import`, …)
+  plus Buldoz's `key` (address `name:key`) and `sinks`.
+- Attributes are `Output`s: template literals and `+` carry them as tokens (turned into `interp` in the IR),
+  `interpolate`/`concat` build the `interp` directly, `.apply()` runs on values known at plan and is traced
+  otherwise, `cel()` is a lazy expression. JavaScript cannot intercept truthiness or `==`: test an `Output`
+  with `cel()` or `.apply()`.
+- `b.export(name, value)` declares an export (`exportValue` is the same function); module-level `export`s are
+  not read. `b.group(name, opts?, fn)` is the anonymous component; `b.lookup(kind, args)` is a lock-backed
+  lookup; `Config`, `StackReference`, `ComponentResource`, `secret`, `secretRef`, `nonsensitive` as in Pulumi.
+
+## Synth sandbox
+
+The engine runs (06 § Process model, Deno):
+
+```
+deno run --quiet --no-prompt --cached-only --no-lock --seed=1
+  --deny-net --deny-run --deny-ffi --deny-sys
+  --allow-read=<program root>,<synth tmp>,<registry bundle dirs…>,/dev/fd/<in>
+  --allow-write=<synth tmp>,/dev/fd/<out>
+  --allow-env=BULDOZ_SYNTH_IN,BULDOZ_SYNTH_OUT,BULDOZ_SYNTH_TMP,BULDOZ_SYNTH_TRACEBACK
+  --preload @buldoz-dev/buldoz/synth <entry>
+```
+
+in the program root, with a cleared environment (`PATH`, `DENO_DIR`, `NO_COLOR=1`, `DENO_NO_UPDATE_CHECK=1`
+and the channel variables). The channel is two inherited pipes named by `BULDOZ_SYNTH_IN` (engine → program)
+and `BULDOZ_SYNTH_OUT` (program → engine): Deno cannot use an inherited socket descriptor. The preloaded
+runtime sends `hello`, the entry runs as the main module, and the IR is emitted when the event loop is empty.
+Dependencies must already be in `DENO_DIR` (`--cached-only`: no download during synth); `--seed=1` makes
+`Math.random` and `crypto.getRandomValues` repeatable.
+
+## Development
+
+Deno 2.9 (`curl -fsSL https://deno.land/install.sh | sh`).
+
+```
+deno task check     # type-check
+deno task test      # the engine's front-end cases + the sandbox test
+deno fmt && deno lint
+deno task sync --from ../buldoz   # refresh vendor/ from a clean buldoz checkout (writes CONTRACTS_REV)
+```
+
+`vendor/` holds byte-for-byte copies of the engine's contracts this repository needs (`vendor/SOURCES.json`):
+the fake registry bundle and the language-neutral front-end cases (`conformance/fixtures/frontend-cases`).
+`conformance/<case>/main.ts` is this front-end's program for each case; `tests/cases_test.ts` runs every case
+in the Deno sandbox through a stand-in for the engine's synth host (`tests/host.ts`) and compares the IR (or
+the error code) with the expected one. Cases this front-end cannot run are listed in `SKIPS` with the reason.

@@ -169,6 +169,10 @@ function resolveRef(address: string, path: Json[]): [boolean, Json] {
   if (cached !== undefined) return cached;
   const resource = state.resources.get(address);
   if (resource === undefined) return [false, null];
+  if (path.length) { // 12 § A9: a later set/add of this path is fe.changed_after_read
+    if (!state.reads.has(address)) state.reads.set(address, []);
+    state.reads.get(address)!.push([...path]);
+  }
   if (path.length) { // a property this program set literally is known without asking anyone
     let node: Json = resource.node.properties ?? {};
     let found = true;

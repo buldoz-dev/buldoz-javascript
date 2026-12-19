@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { digest } from "./jcs.ts";
 import { hello, type Json, program } from "./state.ts";
+import { checkResources } from "./resource.ts";
 
 export const BULDOZ_VERSION = "0.1.0";
 const SOURCE = /\.(?:[cm]?[jt]sx?|json)$/;
@@ -37,6 +38,7 @@ function sourcesHash(root: string): string {
 }
 
 export function buildIR(): Json {
+  checkResources(); // 12 § A9: required lists with an add… method, checked when synth ends
   const state = program();
   const answer = hello();
   const registries = answer.registries ?? {};

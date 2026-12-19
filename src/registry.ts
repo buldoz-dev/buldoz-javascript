@@ -125,6 +125,10 @@ export class TypeInfo {
   readonly top: Map<string, string> = new Map(); // js name -> registry name
   readonly aliases: Map<string, string> = new Map(); // Pulumi-classic name -> registry name
   naming: string | null = null; // js name of the naming property
+  // 12 § A9: generated set/add methods, js name (`setEncryption`) -> [kind, registry path, Python name]
+  readonly methods: Map<string, ["set" | "add", string[], string]> = new Map();
+  readonly addPointers: Set<string> = new Set();
+  readonly deferredRequired: [string[], string][] = []; // (parent path, required add list)
 
   constructor(readonly typeName: string, readonly entry: Json) {
     this.ns = typeName.split(":", 1)[0];
@@ -145,6 +149,19 @@ export class TypeInfo {
       if (ptr.split("/").length !== 2) continue;
       for (const alias of meta.classic_aliases ?? []) this.aliases.set(jsName(alias), ptr.slice(1));
       if (meta.autoname && this.names[ptr]) this.naming = jsName(this.names[ptr]);
+    }
+    for (const [ptr, stem] of Object.entries(entry.methods ?? {}) as [string, string][]) {
+      const path = ptr.split("/").slice(1).map((p) => p.replaceAll("~1", "/").replaceAll("~0", "~"));
+      const kind = path.length === 1 && "properties" in this.schemaAt(path) ? "set" : "add";
+      const camel = jsName(stem);
+      this.methods.set(kind + camel[0].toUpperCase() + camel.slice(1), [kind, path, `${kind}_${stem}`]);
+      if (kind === "add") {
+        this.addPointers.add(ptr);
+        const holder = this.schemaAt(path.slice(0, -1));
+        if ((holder.required ?? []).includes(path[path.length - 1])) {
+          this.deferredRequired.push([path.slice(0, -1), path[path.length - 1]]);
+        }
+      }
     }
   }
 

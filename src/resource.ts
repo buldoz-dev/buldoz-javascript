@@ -24,7 +24,8 @@ import {
   stripPrivate,
   toIR,
 } from "./output.ts";
-import { bundle, camelToSnake, didYouMean, jsName, TypeInfo } from "./registry.ts";
+import { bundle, camelToSnake, didYouMean, jsName, pointer, TypeInfo } from "./registry.ts";
+import { checkDeferredRequired, method, refuseHandle } from "./compound.ts";
 import { arm, hello, type Json, program } from "./state.ts";
 import {
   componentsOf,
@@ -387,7 +388,7 @@ function checkLiteral(info: TypeInfo, schema: Json, value: Json, path: Json[], o
 }
 
 /** IR value with program keys mapped to registry names, checked against the schema. */
-function convert(info: TypeInfo, value: Json, path: Json[], origin: Json): Json {
+export function convert(info: TypeInfo, value: Json, path: Json[], origin: Json): Json {
   const schema = info.schemaAt(path);
   if (isPlainObject(value) && !("$t" in value)) {
     const declared = schema.properties ?? {};
@@ -411,7 +412,7 @@ function convert(info: TypeInfo, value: Json, path: Json[], origin: Json): Json 
     }
     if (path.length) {
       for (const required of schema.required ?? []) {
-        if (!(required in out)) {
+        if (!(required in out) && !info.addPointers.has(pointer([...path, required]))) {
           throw new BuldozError(
             `${info.typeName}: missing '${info.display([...path, required]).split(".").pop()}' in ${
               info.display(path)
@@ -441,13 +442,15 @@ export interface ResourceState {
   node: Json;
   provider: Provider;
   ref(path: Json[]): Json;
+  filled?: Map<string, string>; // 12 § A9: property -> what filled it (set…/add…)
 }
 
 const ATTRIBUTES: ProxyHandler<Resource> = {
   get(target, prop, receiver) {
     if (typeof prop === "symbol" || prop in target) return Reflect.get(target, prop, receiver);
     if (prop === "then" || prop === "toJSON") return undefined; // not a promise; JSON.stringify sees the object
-    return attribute(target[RESOURCE] as ResourceState, prop);
+    const state = target[RESOURCE] as ResourceState;
+    return method(state, prop) ?? attribute(state, prop); // 12 § A9: setX / addX first
   },
 };
 
@@ -481,6 +484,7 @@ function identifier(state: ResourceState): Output<Json> {
 
 /** The address of a resource (01 § Address). */
 export function addressOf(resource: Resource): string {
+  refuseHandle(resource, "addressOf()", nodeOrigin);
   return (resource[RESOURCE] as ResourceState).address;
 }
 
@@ -612,7 +616,9 @@ function declare(
   checkDerivedIdentity(info, properties, origin);
   const autonamed = new Set(Object.entries(info.meta).filter(([, m]) => m.autoname).map(([p]) => p));
   for (const required of info.schema.required ?? []) {
-    if (!(required in properties) && !autonamed.has(`/${required}`)) {
+    if (
+      !(required in properties) && !autonamed.has(`/${required}`) && !info.addPointers.has(`/${required}`)
+    ) {
       const snake = info.names["/" + required];
       throw new BuldozError(
         `${info.typeName}: missing required property '${snake ? jsName(snake) : required}'`,
@@ -724,7 +730,7 @@ function pathKey(path: Json[]): string {
   return "[" + path.map(repr).join(", ") + "]";
 }
 
-function minimalPaths(paths: Json[][]): Json[][] {
+export function minimalPaths(paths: Json[][]): Json[][] {
   const unique = [...new Map(paths.map((p) => [JSON.stringify(p), p])).values()]
     .sort((a, b) => a.length - b.length || compare(pathKey(a), pathKey(b)));
   const kept: Json[][] = [];
@@ -1002,6 +1008,13 @@ export const providers: Record<string, Namespace> = new Proxy({} as any, {
     return found;
   },
 });
+
+/** End of synth (ir.ts): required lists with an `add…` method (12 § A9). */
+export function checkResources(): void {
+  for (const state of program().resources.values() as Iterable<ResourceState>) {
+    if (state.info.deferredRequired.length) checkDeferredRequired(state);
+  }
+}
 
 export function resetResources(): void {
   classes.clear();

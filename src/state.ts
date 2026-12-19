@@ -35,6 +35,7 @@ export interface ProgramState {
   componentStack: Json[];
   components: Map<string, Json>;
   knownCache: Map<string, [boolean, Json]>;
+  reads: Map<string, Json[][]>; // address -> property paths apply()/known read (12 § A9)
   applyCache: Map<string, [unknown, unknown]>;
   armed: boolean;
   root: string; // absolute directory of the entry, the program root
@@ -60,6 +61,7 @@ function fresh(): ProgramState {
     componentStack: [],
     components: new Map(),
     knownCache: new Map(),
+    reads: new Map(),
     applyCache: new Map(),
     armed: false,
     root: "",

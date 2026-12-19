@@ -21,6 +21,7 @@
  */
 import { BuldozError } from "./errors.ts";
 import { here } from "./origin.ts";
+import { refuseHandle } from "./compound.ts";
 import { didYouMean } from "./registry.ts";
 import type { Json } from "./state.ts";
 
@@ -133,6 +134,10 @@ const UNSUPPORTED: Record<string, string> = {
   retainOnDeleteWith: "not supported",
 };
 
+const isPlainObjectLike = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) &&
+  Object.getPrototypeOf(value) === Object.prototype;
+
 const list = (value: unknown): Json[] =>
   value === undefined || value === null ? [] : Array.isArray(value) ? [...value] : [value];
 
@@ -152,6 +157,15 @@ export function checkOptions(opts: unknown): Options {
         "fe.invalid_option",
       );
     }
+  }
+  for (const option of ["parent", "provider", "providers", "dependsOn"]) { // 12 § A9: handles are not resources
+    const value = given[option];
+    const values = Array.isArray(value)
+      ? value
+      : isPlainObjectLike(value) && option === "providers"
+      ? Object.values(value)
+      : [value];
+    for (const v of values) refuseHandle(v, `opts.${option}`, here);
   }
   return {
     parent: given.parent ?? null,

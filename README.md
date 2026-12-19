@@ -36,6 +36,10 @@ b.export("orders_arn", orders.arn);
   classes): `new ns.Type(name, args, opts)`; CloudFormation-style types are `ns.<service>.Type`
   (`aws.s3.Bucket`, `aws.lambda.Function`). Properties are camelCase (the registry's names, as Pulumi's
   TypeScript SDKs spell them); registry names are accepted too.
+- Compound settings (12 § A9): nested arguments, or the generated methods `setX(fields)` (once per object
+  property: `bucket.setEncryption({ algorithm: "KMS" })`) and `addX(item)` (any number, in call order:
+  `bucket.addLifecycleRule({ id: "logs", status: "Enabled" })`), folded into the resource's one IR node. They
+  return a handle: an `Output` on the parent's property (`rule.id`), not a resource (no address).
 - Options as in Pulumi (`protect`, `dependsOn`, `ignoreChanges`, `provider`, `parent`, `aliases`, `import`, …)
   plus Buldoz's `key` (address `name:key`) and `sinks`.
 - Attributes are `Output`s: template literals and `+` carry them as tokens (turned into `interp` in the IR),

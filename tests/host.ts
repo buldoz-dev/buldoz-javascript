@@ -88,6 +88,18 @@ function same(a: Json, b: Json): boolean {
   return canonicalize(a) === canonicalize(b);
 }
 
+/** A lock-backed answer (lookup, data) from the case's lock file. */
+function locked(input: CaseInput, kind: string, args: Json): Json {
+  const entries = input.lock?.entries ?? {};
+  for (const key of Object.keys(entries).sort()) {
+    const entry = entries[key];
+    if (entry.kind === kind && same(entry.args, args)) {
+      return { value: entry.value, lock_key: key };
+    }
+  }
+  throw new RpcFailure("LockMiss", `${kind} ${JSON.stringify(args)} is not in the lock file`);
+}
+
 /** Answers one request as the engine's synth host would for this case. */
 function answer(input: CaseInput, result: SynthResult, method: string, params: Json): Json {
   switch (method) {
@@ -102,15 +114,11 @@ function answer(input: CaseInput, result: SynthResult, method: string, params: J
       return null;
     case "lookup": {
       const kind = params.kind.startsWith("lookup:") ? params.kind : `lookup:${params.kind}`;
-      const entries = input.lock?.entries ?? {};
-      for (const key of Object.keys(entries).sort()) {
-        const entry = entries[key];
-        if (entry.kind === kind && same(entry.args, params.args ?? {})) {
-          return { value: entry.value, lock_key: key };
-        }
-      }
-      throw new RpcFailure("LockMiss", `${kind} ${JSON.stringify(params.args)} is not in the lock file`);
+      return locked(input, kind, params.args ?? {});
     }
+    case "data":
+      // the real engine runs the worker on a miss; this host is lock-only (strict)
+      return locked(input, `data:${params.name}`, params.args ?? {});
     case "known": {
       for (const item of input.answers?.known ?? []) {
         if (item.params.address === params.address && same(item.params.path, params.path)) return item.result;

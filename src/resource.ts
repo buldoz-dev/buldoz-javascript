@@ -998,9 +998,19 @@ function namespace(ns: string): Namespace {
 
 const namespaces = new Map<string, Namespace>();
 
+/**
+ * The type of `providers`. Loose by itself (any namespace, members `any`);
+ * the generated `.d.ts` stubs (`bdz sdk stubs`) augment it per registry
+ * (`declare module "@buldoz-dev/buldoz" { interface ProviderRegistry … }`),
+ * which types `providers.<ns>` fully for editors and `deno check`.
+ */
+export interface ProviderRegistry {
+  readonly [ns: string]: Namespace;
+}
+
 /** `providers.fake.Tagged`, `providers.aws.s3.Bucket`: one namespace per registry of this synth. */
 // deno-lint-ignore no-explicit-any
-export const providers: Record<string, Namespace> = new Proxy({} as any, {
+export const providers: ProviderRegistry = new Proxy({} as any, {
   get(_, ns) {
     if (typeof ns === "symbol" || ns === "then") return undefined;
     let found = namespaces.get(ns);

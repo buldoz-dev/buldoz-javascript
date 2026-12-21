@@ -45,6 +45,13 @@ export function refuseHandle(value: unknown, what: string, origin: () => Json): 
   }
 }
 
+/**
+ * What a generated `set…`/`add…` method returns (12 § A9): an `Output` on the
+ * parent's property path, not a resource. A name for the generated `.d.ts`
+ * stubs (`bdz sdk stubs`) and typed programs.
+ */
+export type PropertyHandle = Output<Json>;
+
 /** A handle on the parent's property at `path`: an Output whose names are checked against the schema. */
 function makeHandle(state: ResourceState, path: Json[]): Output<Json> {
   const info = state.info;

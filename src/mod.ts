@@ -21,7 +21,8 @@
 import "./apply.ts"; // registers Output.apply
 
 export { addressOf, Provider, providers, Resource } from "./resource.ts";
-export type { Namespace, ProviderClass, ResourceClass } from "./resource.ts";
+export type { Namespace, ProviderClass, ProviderRegistry, ResourceClass } from "./resource.ts";
+export type { PropertyHandle } from "./compound.ts";
 export { ComponentResource, group } from "./components.ts";
 export type { GroupOptions } from "./components.ts";
 export { Adopt, adopt, Stack } from "./options.ts";
@@ -29,7 +30,7 @@ export type { Alias, CustomTimeouts, ResourceOptions } from "./options.ts";
 export { Config, ConfigMissingError, getProject, getStack } from "./config.ts";
 export { StackReference } from "./stackref.ts";
 export type { StackReferenceOutputDetails } from "./stackref.ts";
-export { exportValue, exportValue as export, inventory, lookup, movedOut } from "./api.ts";
+export { dataSource, exportValue, exportValue as export, inventory, lookup, movedOut } from "./api.ts";
 export {
   all,
   cel,

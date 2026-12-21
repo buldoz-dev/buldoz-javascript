@@ -88,6 +88,73 @@ export function inventory(
   return [...(answer.value.items ?? [])];
 }
 
+export const DATA_SOURCE_MARK = "__buldoz_data_source__";
+
+const DATA_SOURCE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const DATA_SOURCE_MODULE = /^[A-Za-z_][A-Za-z0-9_.]*$/;
+
+/**
+ * A user data source (06 § User data sources, Deno form; 12 § C4): `fn` runs
+ * in the engine's data-source worker — outside the synth sandbox, network
+ * allowed, resolve-phase credentials — and its JSON result is pinned in
+ * `buldoz.lock` like a lookup. In the program, calling the returned function
+ * sends the `data` RPC; `fn` itself never runs during synth.
+ *
+ * Declare it as a top-level named export of a module of the project (not the
+ * entry): `export const latestAmi = b.dataSource("latestAmi", async (args) =>
+ * …)`. The name is the export's name, repeated so the engine can check the
+ * declaration statically before running anything; `fn` takes one object
+ * argument, the lock entry's `args`.
+ */
+export function dataSource<A extends Record<string, unknown>, R>(
+  name: string,
+  fn: (args: A) => R | Promise<R>,
+): (args?: A) => Json {
+  if (typeof name !== "string" || !DATA_SOURCE_NAME.test(name) || typeof fn !== "function") {
+    throw new BuldozError(
+      `dataSource(name, fn): name is the export's name (${JSON.stringify(name)} given)`,
+      nodeOrigin(),
+      "fe.invalid_data_source",
+    );
+  }
+  const declaredAt = nodeOrigin();
+  const stub = (args: A = {} as A): Json => {
+    const origin = nodeOrigin();
+    const qualified = `${moduleOf(name, declaredAt.file, origin)}:${name}`;
+    const answer = call("data", { name: qualified, args: args ?? {}, origin });
+    program().consumed[answer.lock_key] = answer.value;
+    return answer.value;
+  };
+  // What the worker checks on the export; __wrapped__ is the user's body it runs.
+  Object.assign(fn, { [DATA_SOURCE_MARK]: true });
+  Object.assign(stub, { [DATA_SOURCE_MARK]: true, __wrapped__: fn });
+  return stub;
+}
+
+/** The `data` name's module part: the defining file, root-relative, `/` → `.`, suffix dropped. */
+function moduleOf(name: string, file: string, origin: Json): string {
+  const entry = program().entry;
+  const stem = file.replace(/\.(ts|mts|js|mjs)$/, "");
+  const module = stem.replaceAll("/", ".");
+  if (file.startsWith("/") || file === "<unknown>" || !DATA_SOURCE_MODULE.test(module)) {
+    throw new BuldozError(
+      `data source '${name}': declare it in a module of the project (under the program root, ` +
+        `path segments as identifiers; declared at ${file})`,
+      origin,
+      "fe.invalid_data_source",
+    );
+  }
+  if (entry && entry.endsWith("/" + file)) {
+    throw new BuldozError(
+      `data source '${name}': declare it in a module of its own, not the entry (the worker imports ` +
+        "the module; importing the entry would run the program, 06 § User data sources)",
+      origin,
+      "fe.invalid_data_source",
+    );
+  }
+  return module;
+}
+
 /** The resource at `address` is moving to stack `toStack` (14 § Source side). */
 export function movedOut(address: string, toStack: string): void {
   const origin = nodeOrigin();

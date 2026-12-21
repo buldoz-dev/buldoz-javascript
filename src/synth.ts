@@ -29,8 +29,8 @@ import { buildIR } from "./ir.ts";
 import { originOfError, userFrames } from "./origin.ts";
 import { program } from "./state.ts";
 
-export const SYNTH_VERSION = "0.1.0";
-export const PROTOCOL_IR_VERSIONS = ["0.1"];
+export { PROTOCOL_IR_VERSIONS, SYNTH_VERSION } from "./version.ts";
+import { PROTOCOL_IR_VERSIONS, SYNTH_VERSION } from "./version.ts";
 
 /** What the user reads when the program fails (12 § A7), its origin and code. */
 export function failure(error: unknown): { message: string; origin: unknown; code?: string } {

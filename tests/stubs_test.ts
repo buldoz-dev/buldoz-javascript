@@ -1,0 +1,70 @@
+/**
+ * Generated `.d.ts` stubs (12 § C2, F2): `vendor/buldoz/stubs/fake.d.ts` is
+ * the engine's rendering of the fake bundle (`bdz sdk stubs`, golden in
+ * buldoz-dev/buldoz). Loaded through `compilerOptions.types`, it augments
+ * this package's `ProviderRegistry`, so `deno check` types
+ * `b.providers.fake` fully: these tests type-check a program that uses the
+ * typed surface, and watch one that misuses it fail.
+ */
+import { REPO } from "./host.ts";
+
+const STUB = `${REPO}/vendor/buldoz/stubs/fake.d.ts`;
+
+const GOOD = `
+import * as b from "@buldoz-dev/buldoz";
+
+const { fake } = b.providers;
+const dlq = new fake.Tagged("orders-dlq", { name: "x-dlq", size: 5, mode: "fast" });
+const orders = new fake.Composite("orders", { name: "orders" }, { protect: true });
+orders.setEncryption({ algorithm: "KMS" });
+const rule = orders.addLifecycleRule({ id: "logs", status: "Enabled", expirationInDays: 30 });
+new fake.Named("policy", {
+  name: "p",
+  policy: { Statement: [{ Resource: dlq.arn }] },
+  target: b.interpolate\`https://\${orders.arn}/hook\`,
+});
+new fake.Member("m", { groupId: "g", memberName: "n" });
+const sized: b.Output<number> = dlq.size;
+b.export("rule_id", rule.id);
+b.export("size", sized);
+`;
+
+// fake:Member requires args (groupId, memberName): the constructor's args parameter is required
+const MISSING_ARGS = `
+import * as b from "@buldoz-dev/buldoz";
+
+new b.providers.fake.Member("m");
+b.export("x", "y");
+`;
+
+async function check(code: string): Promise<{ ok: boolean; stderr: string }> {
+  const dir = await Deno.makeTempDir({ prefix: "bdz-stubs-" });
+  await Deno.writeTextFile(
+    `${dir}/deno.json`,
+    JSON.stringify({
+      imports: { "@buldoz-dev/buldoz": `${REPO}/src/mod.ts` },
+      compilerOptions: { types: [STUB] },
+    }),
+  );
+  await Deno.writeTextFile(`${dir}/main.ts`, code);
+  const out = await new Deno.Command(Deno.execPath(), {
+    args: ["check", "--quiet", "main.ts"],
+    cwd: dir,
+    stdout: "null",
+    stderr: "piped",
+  }).output();
+  return { ok: out.success, stderr: new TextDecoder().decode(out.stderr) };
+}
+
+Deno.test("a typed program checks against the vendored stub", async () => {
+  const result = await check(GOOD);
+  if (!result.ok) throw new Error(`deno check failed:\n${result.stderr}`);
+});
+
+Deno.test("the stub catches a missing required args object", async () => {
+  const result = await check(MISSING_ARGS);
+  if (result.ok) throw new Error("deno check passed; the stub should require fake.Member's args");
+  if (!result.stderr.includes("MemberArgs")) {
+    throw new Error(`expected a MemberArgs error, got:\n${result.stderr}`);
+  }
+});

@@ -16,7 +16,8 @@
  * Pulumi's TypeScript surface where it applies (12 § B): `Output`,
  * `interpolate`, `concat`, `all`, `secret`, `Config`, `ComponentResource`,
  * `StackReference`, resource options in camelCase; resources live in
- * `providers.<ns>`, built from the registry bundles (no generated classes).
+ * `providers.<ns>`, built from the registry bundles (no generated classes);
+ * functions in `b.fn` (the engine's built-ins) and `providers.<ns>.fn` (20).
  */
 import "./apply.ts"; // registers Output.apply
 
@@ -46,3 +47,5 @@ export {
 } from "./output.ts";
 export type { Input } from "./output.ts";
 export { BuldozError, UnknownAtSynth } from "./errors.ts";
+export { fn } from "./functions.ts";
+export type { BuiltinFunctions } from "./functions.ts";

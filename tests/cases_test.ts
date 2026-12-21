@@ -12,7 +12,11 @@ import { type Json, REPO, synth } from "./host.ts";
 
 const CASES_DIR = `${REPO}/vendor/buldoz/conformance/fixtures/frontend-cases`;
 const PROGRAMS = `${REPO}/conformance`;
-const FAKE_BUNDLE = `${REPO}/vendor/buldoz/docs/specs/m0/fake-registry`;
+// a case's `registries` (12 § A8): the fake bundle, and the engine's built-in one (`buldoz`, 20)
+const BUNDLES: Record<string, string> = {
+  fake: `${REPO}/vendor/buldoz/docs/specs/m0/fake-registry`,
+  buldoz: `${REPO}/vendor/buldoz/builtin-registry`,
+};
 const CASES = [...Deno.readDirSync(CASES_DIR)]
   .filter((e) => e.isDirectory && exists(`${CASES_DIR}/${e.name}/case.json`))
   .map((e) => e.name)
@@ -38,6 +42,17 @@ function load(path: string): Json {
   return JSON.parse(Deno.readTextFileSync(path));
 }
 
+/** A function call's `origin` (its call site, 20) is language-specific like a node's; a `lit` is data. */
+function stripCallOrigins(value: Json): Json {
+  if (Array.isArray(value)) return value.map(stripCallOrigins);
+  if (value === null || typeof value !== "object" || value.$t === "lit") return value;
+  const out: Json = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (!(k === "origin" && value.$t === "fn")) out[k] = stripCallOrigins(v);
+  }
+  return out;
+}
+
 function semantic(ir: Json): Json {
   const out: Json = {};
   for (const [k, v] of Object.entries(ir)) if (k !== "program" && k !== "diagnostics") out[k] = v;
@@ -45,7 +60,7 @@ function semantic(ir: Json): Json {
     const { origin: _origin, ...rest } = node;
     return rest;
   });
-  return out;
+  return stripCallOrigins(out);
 }
 
 function fail(message: string): never {
@@ -63,7 +78,14 @@ function assertSameIR(actual: Json, expected: Json): void {
   fail(`IR differs from the expected one:\n${diff.join("\n")}\n--- got:\n${JSON.stringify(actual, null, 2)}`);
 }
 
-const manifest = load(`${FAKE_BUNDLE}/manifest.json`);
+function registries(kase: Json): Record<string, { root: string; path: string }> {
+  return Object.fromEntries(
+    (kase.registries ?? ["fake"]).map((ns: string) => [
+      ns,
+      { root: load(`${BUNDLES[ns]}/manifest.json`).root, path: BUNDLES[ns] },
+    ]),
+  );
+}
 
 Deno.test("every case has a program or a skip", () => {
   const missing = CASES.filter((c) => !(c in SKIPS) && !exists(`${PROGRAMS}/${c}/main.ts`));
@@ -84,7 +106,7 @@ for (const name of CASES) {
       const input = {
         hello: kase.hello,
         mode: kase.mode,
-        registries: { fake: { root: manifest.root, path: FAKE_BUNDLE } },
+        registries: registries(kase),
         lock: kase.lock ? load(`${dir}/${kase.lock}`) : undefined,
         answers: kase.answers ?? {},
       };

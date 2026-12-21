@@ -113,7 +113,8 @@ function answer(input: CaseInput, result: SynthResult, method: string, params: J
       result.logs.push(params);
       return null;
     case "lookup": {
-      const kind = params.kind.startsWith("lookup:") ? params.kind : `lookup:${params.kind}`;
+      // `fn:`: a function result the program inspects (20 § Synth-time results)
+      const kind = /^(lookup|fn):/.test(params.kind) ? params.kind : `lookup:${params.kind}`;
       return locked(input, kind, params.args ?? {});
     }
     case "data":

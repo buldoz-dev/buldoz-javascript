@@ -12,6 +12,9 @@
  * - `Number()`, iteration, `.length` of an unknown Output → `UnknownAtSynth`;
  *   truthiness and `==` cannot be intercepted in JavaScript (an object is
  *   always truthy; `==` compares the token): use `cel()` or `apply()`.
+ *   The result of a function call (`b.fn.*`, `<ns>.fn.*`, 20) is the
+ *   exception: inspecting it (those four, and indexing) evaluates it through
+ *   the lock-backed `fn:` lookup when its arguments are literals.
  *
  * Sensitivity follows the value; `toIR(value, path, marks)` reports every
  * path holding a sensitive part (the resource's `sensitive_paths`).
@@ -59,7 +62,7 @@ const LIFT: ProxyHandler<Output<Json>> = {
   get(target, prop, receiver) {
     if (typeof prop === "symbol" || prop in target) return Reflect.get(target, prop, receiver);
     if (prop === "then") return undefined; // an Output is not a promise
-    if (prop === "length" && !target._known) return target._refuse(".length");
+    if (prop === "length" && !target._known) return target._inspect(".length").length;
     return target.get(/^\d+$/.test(prop) ? Number(prop) : prop);
   },
 };
@@ -131,6 +134,10 @@ export class Output<T = unknown> {
       return new Output(value, { known: true, sensitive: this._sensitive });
     }
     const value = this._value;
+    if (value && typeof value === "object" && value.$t === "fn") { // 20: a function result, inspected
+      const result = this._inspect("indexing");
+      return new Output(result === null || result === undefined ? undefined : result[key], { known: true });
+    }
     if (value && typeof value === "object" && value.$t === "ref") {
       const name = typeof key === "string" && typeof value._names === "function"
         ? value._names(value.path, key)
@@ -171,7 +178,7 @@ export class Output<T = unknown> {
   [Symbol.toPrimitive](hint: string): Json {
     if (hint === "number") {
       if (this._known && !this._sensitive) return Number(this._value);
-      return this._refuse("Number()");
+      return Number(this._inspect("Number()"));
     }
     if (this._known && !this._sensitive) {
       const v = this._value;
@@ -182,7 +189,16 @@ export class Output<T = unknown> {
 
   [Symbol.iterator](): Iterator<Json> {
     if (this._known) return (this._value as Iterable<Json>)[Symbol.iterator]();
-    return this._refuse("iteration");
+    return (this._inspect("iteration") as Iterable<Json>)[Symbol.iterator]();
+  }
+
+  /** The value of an unknown Output inspected at synth: a function result's (20), else refused. */
+  _inspect(what: string): Json {
+    const value = this._value;
+    if (inspectHook !== null && !this._sensitive && value && typeof value === "object" && value.$t === "fn") {
+      return inspectHook(value, what);
+    }
+    return this._refuse(what);
   }
 
   _refuse(what: string): never {
@@ -215,6 +231,12 @@ export class Output<T = unknown> {
 
 /** Pulumi's input type: a plain value or an Output of it. */
 export type Input<V> = V | Output<V>;
+
+// functions.ts registers the evaluation of an inspected call here (no import cycle).
+let inspectHook: ((node: Json, what: string) => Json) | null = null;
+export function setInspect(hook: typeof inspectHook): void {
+  inspectHook = hook;
+}
 
 // apply.ts registers itself here (no import cycle).
 let applyHook: ((output: Output<Json>, fn: (value: Json) => Json) => Output<Json>) | null = null;

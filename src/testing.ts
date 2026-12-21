@@ -11,8 +11,10 @@
  * assertEquals(ir.resources[0].properties.Name, "test-orders");
  * ```
  *
- * No engine, no sandbox, no network: lookups and data sources are answered
- * from the given lock only (a miss throws `RpcError("LockMiss")`), `known`
+ * No engine, no sandbox, no network: lookups, data sources and the function
+ * results the program inspects (`fn:` entries, 20) are answered from the
+ * given lock only (a miss throws `RpcError("LockMiss")`); `b.fn.*` needs
+ * the engine's built-in bundle in `registries.buldoz`. `known`
  * values and other stacks' values come from the options, autonames stay
  * unresolved. The IR is returned as plain data (the engine's host also
  * validates it against 01; this runner does not).
@@ -76,7 +78,8 @@ class InProcessChannel implements Transport {
       case "log":
         return null;
       case "lookup": {
-        const kind = String(params.kind).startsWith("lookup:") ? params.kind : `lookup:${params.kind}`;
+        // `fn:`: a function result the program inspects (20 § Synth-time results)
+        const kind = /^(lookup|fn):/.test(String(params.kind)) ? params.kind : `lookup:${params.kind}`;
         return this.locked(kind, params.args ?? {}, params.origin);
       }
       case "data":

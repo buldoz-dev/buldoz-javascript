@@ -24,7 +24,15 @@ import {
   stripPrivate,
   toIR,
 } from "./output.ts";
-import { bundle, camelToSnake, didYouMean, jsName, pointer, TypeInfo } from "./registry.ts";
+import {
+  bundle,
+  camelToSnake,
+  didYouMean,
+  isProjectNamespace,
+  jsName,
+  pointer,
+  TypeInfo,
+} from "./registry.ts";
 import { checkDeferredRequired, method, refuseHandle } from "./compound.ts";
 import { functionsOf, isFunctionRef } from "./functions.ts";
 import { arm, hello, type Json, program } from "./state.ts";
@@ -140,7 +148,8 @@ export class Provider {
       given.account ??= allowed[0];
     }
     for (const [key, value] of Object.entries(given)) checkNoToken(value, `provider config '${key}'`, origin);
-    given.partition ??= DEFAULT_PARTITION[ns] ?? ns;
+    // a project provider's backend config is what the program sets, nothing implied (engine spec 19)
+    if (!isProjectNamespace(ns)) given.partition ??= DEFAULT_PARTITION[ns] ?? ns;
     this.ns = ns;
     this.backendId = `${ns}.${resourceName}`;
     this.config = given;
@@ -181,6 +190,9 @@ export function defaultProvider(ns: string, origin: Json): Provider {
   const declared = [...state.providers.values()].filter((p) => p.ns === ns);
   if (declared.length === 1) return declared[0];
   if (!declared.length) {
+    // a project provider needs no declaration: the backend {kind: ns, config: {}} (engine spec 19 § Types and
+    // the registry)
+    if (isProjectNamespace(ns)) return new Provider(ns, "default", {}, origin);
     throw new BuldozError(
       `no ${ns} provider: declare new ${ns}.Provider(...) or set config keys ${ns}:region/${ns}:account (12 § B6)`,
       origin,

@@ -3,7 +3,8 @@
 The TypeScript/JavaScript front-end for [Buldoz](https://buldoz.dev), a fast infrastructure-as-code engine:
 write programs in TypeScript or JavaScript, Buldoz plans and applies them.
 
-Work in progress. Package: `@buldoz-dev/buldoz` (not published). Synth runs on Deno, sandboxed.
+Work in progress. Package: [`@buldoz-dev/buldoz`](https://jsr.io/@buldoz-dev/buldoz) on JSR
+(`deno add jsr:@buldoz-dev/buldoz`). Synth runs on Deno, sandboxed.
 
 See [buldoz-dev/buldoz](https://github.com/buldoz-dev/buldoz) for the engine and specs (the front-end contract
 is `docs/specs/m0/12-frontend.md`), and
@@ -50,6 +51,60 @@ b.export("orders_arn", orders.arn);
   not read. `b.group(name, opts?, fn)` is the anonymous component; `b.lookup(kind, args)` is a lock-backed
   lookup; `Config`, `StackReference`, `ComponentResource`, `secret`, `secretRef`, `nonsensitive` as in Pulumi.
 
+## Data sources
+
+A user data source runs in the engine's worker — outside the synth sandbox, network allowed, resolve-phase
+credentials — and its JSON result is pinned in `buldoz.lock` like a lookup (engine spec
+`06 § User data sources`). Declare it as a top-level named export of a module of the project (not the entry),
+the name repeated so the engine can check the declaration statically:
+
+```ts
+// net.ts
+import * as b from "@buldoz-dev/buldoz";
+
+export const officeCidrs = b.dataSource("officeCidrs", async ({ site }: { site: string }) => {
+  const response = await fetch(`https://ipam.internal/sites/${site}`); // runs in the worker, not in synth
+  return (await response.json()).cidrs;
+});
+```
+
+```ts
+// main.ts
+import { officeCidrs } from "./net.ts";
+new fake.Tagged("sg", { name: "office", labels: officeCidrs({ site: "paris" }) });
+```
+
+## Generated `.d.ts` stubs
+
+`b.providers` is typed loosely by itself (classes built at runtime). `bdz sdk stubs` (engine ≥ F2) renders one
+`.d.ts` per pinned registry under `typings/` — camelCase args and `Output` attributes, `set…`/`add…` methods,
+required args — which augments this package's `ProviderRegistry`. Load them in the program's `deno.json`:
+
+```json
+{ "compilerOptions": { "types": ["./typings/fake.d.ts"] } }
+```
+
+## Testing
+
+`@buldoz-dev/buldoz/testing` runs a program's synth in-process for unit tests — no engine, no sandbox, no
+network — like buldoz-python's `buldoz.testing.synth`:
+
+```ts
+import { synth } from "@buldoz-dev/buldoz/testing";
+
+const ir = await synth("./main.ts", {
+  config: { stage: "test", "fake:region": "eu-west-3" },
+  registries: { fake: "path/to/bundle" },
+  known: { "src#Id": "tg-1" }, // values known at plan ("<address>#<dotted path>")
+  stacks: { net: { exports: { prefix: "eu" } } },
+  lock: "test/buldoz.lock", // answers lookups and data sources; a miss throws LockMiss
+});
+assertEquals(ir.resources[0].properties.Name, "test-orders");
+```
+
+`answers` takes the engine's language-neutral answer lists instead (the conformance cases' format). Autonames
+stay unresolved; the IR is returned as plain data.
+
 ## Synth sandbox
 
 The engine runs (06 § Process model, Deno):
@@ -79,7 +134,11 @@ deno task check     # type-check
 deno task test      # the engine's front-end cases + the sandbox test
 deno fmt && deno lint
 deno task sync --from ../buldoz   # refresh vendor/ from a clean buldoz checkout (writes CONTRACTS_REV)
+deno publish --dry-run            # what a release would publish to JSR (also a CI job)
 ```
+
+Publishing: a published GitHub release runs `deno publish` through JSR's OIDC link
+(`.github/workflows/publish.yml`); the version is `deno.json`'s.
 
 `vendor/` holds byte-for-byte copies of the engine's contracts this repository needs (`vendor/SOURCES.json`):
 the fake registry bundle and the language-neutral front-end cases (`conformance/fixtures/frontend-cases`).

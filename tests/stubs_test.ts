@@ -1,14 +1,16 @@
 /**
  * Generated `.d.ts` stubs (12 § C2, F2): `vendor/buldoz/stubs/fake.d.ts` is
  * the engine's rendering of the fake bundle (`bdz sdk stubs`, golden in
- * buldoz-dev/buldoz). Loaded through `compilerOptions.types`, it augments
- * this package's `ProviderRegistry`, so `deno check` types
- * `b.providers.fake` fully: these tests type-check a program that uses the
- * typed surface, and watch one that misuses it fail.
+ * buldoz-dev/buldoz), `buldoz.d.ts` that of its built-in functions bundle
+ * (20). Loaded through `compilerOptions.types`, they augment this package's
+ * `ProviderRegistry` and `BuiltinFunctions`, so `deno check` types
+ * `b.providers.fake` (with its `fn` member) and `b.fn` fully: these tests
+ * type-check a program that uses the typed surface, and watch ones that
+ * misuse it fail.
  */
 import { REPO } from "./host.ts";
 
-const STUB = `${REPO}/vendor/buldoz/stubs/fake.d.ts`;
+const STUBS = [`${REPO}/vendor/buldoz/stubs/fake.d.ts`, `${REPO}/vendor/buldoz/stubs/buldoz.d.ts`];
 
 const GOOD = `
 import * as b from "@buldoz-dev/buldoz";
@@ -27,6 +29,24 @@ new fake.Member("m", { groupId: "g", memberName: "n" });
 const sized: b.Output<number> = dlq.size;
 b.export("rule_id", rule.id);
 b.export("size", sized);
+const port: b.Output<number> = fake.fn.parsePort("80");
+const joined: b.Output<string> = fake.fn.concat("-", "a", dlq.arn, "c");
+const subnet: b.Output<string> = b.fn.cidrsubnet("10.0.0.0/16", 8, port);
+b.export("joined", joined);
+b.export("subnet", subnet);
+`;
+
+// 20: a function's parameter types come from its entry
+const WRONG_FN_ARG = `
+import * as b from "@buldoz-dev/buldoz";
+
+b.export("x", b.providers.fake.fn.split(",", 3));
+`;
+
+const WRONG_BUILTIN_ARG = `
+import * as b from "@buldoz-dev/buldoz";
+
+b.export("x", b.fn.cidrsubnet("10.0.0.0/16", "8", 3));
 `;
 
 // fake:Member requires args (groupId, memberName): the constructor's args parameter is required
@@ -43,7 +63,7 @@ async function check(code: string): Promise<{ ok: boolean; stderr: string }> {
     `${dir}/deno.json`,
     JSON.stringify({
       imports: { "@buldoz-dev/buldoz": `${REPO}/src/mod.ts` },
-      compilerOptions: { types: [STUB] },
+      compilerOptions: { types: STUBS },
     }),
   );
   await Deno.writeTextFile(`${dir}/main.ts`, code);
@@ -68,3 +88,13 @@ Deno.test("the stub catches a missing required args object", async () => {
     throw new Error(`expected a MemberArgs error, got:\n${result.stderr}`);
   }
 });
+
+for (const [what, code] of [["provider", WRONG_FN_ARG], ["built-in", WRONG_BUILTIN_ARG]]) {
+  Deno.test(`the stub types a ${what} function's parameters`, async () => {
+    const result = await check(code);
+    if (result.ok) throw new Error(`deno check passed; the stub should refuse a number/string mix-up`);
+    if (!result.stderr.includes("not assignable to parameter")) {
+      throw new Error(`expected a parameter type error, got:\n${result.stderr}`);
+    }
+  });
+}

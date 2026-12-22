@@ -18,6 +18,7 @@ import { digest } from "./jcs.ts";
 import { here } from "./origin.ts";
 import { anySensitive, jsonText, type Marks, Output, setApply, stripPrivate, toIR } from "./output.ts";
 import { call, type Json, program } from "./state.ts";
+import { callValue } from "./functions.ts";
 
 const HINT =
   "use cel(...) for an expression the engine evaluates later, or split the change over two applies so " +
@@ -143,6 +144,7 @@ export function resolveKnown(ir: Json): [boolean, Json] {
     return [known, out];
   }
   if (tag === "lit") return [true, ir.v];
+  if (tag === "fn") return callValue(ir, "apply()", resolveKnown); // 20: its arguments known at plan → the `fn:` lookup
   if (tag === "ref") return resolveRef(ir.address, [...ir.path]);
   if (tag === "interp") {
     let text = "";

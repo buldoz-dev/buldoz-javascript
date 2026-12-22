@@ -16,9 +16,25 @@ import { hello, type Json } from "./state.ts";
 export class Bundle {
   readonly index: Record<string, string>;
   readonly entries = new Map<string, Json>();
+  #manifest: Json = null;
 
   constructor(readonly ns: string, readonly root: string, readonly path: string) {
     this.index = JSON.parse(Deno.readTextFileSync(`${path}/index.json`));
+  }
+
+  get manifest(): Json {
+    return this.#manifest ??= JSON.parse(Deno.readTextFileSync(`${this.path}/manifest.json`));
+  }
+
+  /** A function's entry (`functions/<hex>.json`, 20), read once. */
+  functionEntry(ref: string): Json {
+    let cached = this.entries.get(ref);
+    if (cached === undefined) {
+      const hash = this.index[ref].split(":", 2)[1];
+      cached = JSON.parse(Deno.readTextFileSync(`${this.path}/functions/${hash}.json`));
+      this.entries.set(ref, cached);
+    }
+    return cached;
   }
 
   entry(typeName: string): Json {

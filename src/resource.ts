@@ -26,6 +26,7 @@ import {
 } from "./output.ts";
 import { bundle, camelToSnake, didYouMean, jsName, pointer, TypeInfo } from "./registry.ts";
 import { checkDeferredRequired, method, refuseHandle } from "./compound.ts";
+import { functionsOf, isFunctionRef } from "./functions.ts";
 import { arm, hello, type Json, program } from "./state.ts";
 import {
   componentsOf,
@@ -944,6 +945,7 @@ function namespace(ns: string): Namespace {
   const top: Record<string, Json> = {};
   const services = new Map<string, Map<string, string>>();
   for (const typeName of Object.keys(loaded.index)) {
+    if (isFunctionRef(typeName)) continue; // `<ns>::<name>`: a function (20), the `fn` member
     const [service, cls] = bindingOf(typeName);
     if (service === null) top[cls] = typeName;
     else {
@@ -957,11 +959,13 @@ function namespace(ns: string): Namespace {
     }
   };
   const serviceProxies = new Map<string, Json>();
+  let fns: Json = null;
   return new Proxy({} as Namespace, {
     get(_, prop) {
       if (typeof prop === "symbol" || prop === "then") return undefined;
       if (prop === "Provider") return ProviderOfNs;
       if (prop in top) return resourceClass(ns, top[prop]);
+      if (prop === "fn" && !services.has("fn")) return fns ??= functionsOf(ns, loaded); // 20
       const members = services.get(prop);
       if (members === undefined) {
         throw new BuldozError(

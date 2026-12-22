@@ -74,14 +74,24 @@ import { officeCidrs } from "./net.ts";
 new fake.Tagged("sg", { name: "office", labels: officeCidrs({ site: "paris" }) });
 ```
 
+## Functions
+
+Provider functions (engine spec 20) are `providers.<ns>.fn.<camelName>(…)` (`fake.fn.parsePort("80")`), the
+engine's built-ins `b.fn.<camelName>(…)` (`b.fn.cidrsubnet("10.0.0.0/16", 8, 3)`, `b.fn.jsonencode(v)`). A
+call is lazy: an `Output` the engine computes at plan, over values known only then too. Inspecting a result at
+synth — `Number()`, iteration, `.length`, indexing — needs every argument to be a literal, and pins the value
+in `buldoz.lock` (a `fn:` entry; `--locked` fails on a missing one). A sensitive argument is refused
+(`fe.sensitive_function_arg`), as is a wrong number of arguments (`fe.invalid_value`).
+
 ## Generated `.d.ts` stubs
 
 `b.providers` is typed loosely by itself (classes built at runtime). `bdz sdk stubs` (engine ≥ F2) renders one
 `.d.ts` per pinned registry under `typings/` — camelCase args and `Output` attributes, `set…`/`add…` methods,
-required args — which augments this package's `ProviderRegistry`. Load them in the program's `deno.json`:
+required args, the namespace's `fn` functions — which augments this package's `ProviderRegistry`, and
+`buldoz.d.ts` for `b.fn` (`BuiltinFunctions`). Load them in the program's `deno.json`:
 
 ```json
-{ "compilerOptions": { "types": ["./typings/fake.d.ts"] } }
+{ "compilerOptions": { "types": ["./typings/buldoz.d.ts", "./typings/fake.d.ts"] } }
 ```
 
 ## Testing
@@ -97,13 +107,14 @@ const ir = await synth("./main.ts", {
   registries: { fake: "path/to/bundle" },
   known: { "src#Id": "tg-1" }, // values known at plan ("<address>#<dotted path>")
   stacks: { net: { exports: { prefix: "eu" } } },
-  lock: "test/buldoz.lock", // answers lookups and data sources; a miss throws LockMiss
+  lock: "test/buldoz.lock", // answers lookups, data sources and inspected function results; a miss throws LockMiss
 });
 assertEquals(ir.resources[0].properties.Name, "test-orders");
 ```
 
 `answers` takes the engine's language-neutral answer lists instead (the conformance cases' format). Autonames
-stay unresolved; the IR is returned as plain data.
+stay unresolved; the IR is returned as plain data. A program calling `b.fn.*` needs the engine's built-in
+bundle in `registries.buldoz` (its directory: `bdz` sends it in hello; the package does not ship it).
 
 ## Synth sandbox
 

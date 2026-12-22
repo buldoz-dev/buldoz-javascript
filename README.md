@@ -83,6 +83,11 @@ synth — `Number()`, iteration, `.length`, indexing — needs every argument to
 in `buldoz.lock` (a `fn:` entry; `--locked` fails on a missing one). A sensitive argument is refused
 (`fe.sensitive_function_arg`), as is a wrong number of arguments (`fe.invalid_value`).
 
+`b.fn.templatefile(path, vars)` renders a Terraform `.tftpl` file (full template syntax, engine spec 20 §
+templatefile@1): the file is read at synth — a relative path from the program root, or a `URL`
+(`new URL("./web.tftpl", import.meta.url)`) — and only its text reaches the IR. A file that cannot be read as
+UTF-8 is `fe.invalid_value`.
+
 ## Project providers
 
 A project provider is a provider written in the project's own code (engine spec `19-project-providers.md`):

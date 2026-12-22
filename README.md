@@ -83,6 +83,80 @@ synth — `Number()`, iteration, `.length`, indexing — needs every argument to
 in `buldoz.lock` (a `fn:` entry; `--locked` fails on a missing one). A sensitive argument is refused
 (`fe.sensitive_function_arg`), as is a wrong number of arguments (`fe.invalid_value`).
 
+## Project providers
+
+A project provider is a provider written in the project's own code (engine spec `19-project-providers.md`):
+real create/read/update/delete, planned, journaled and recovered by the engine like any provider, its code
+pinned by a fingerprint in `buldoz.lock`. Under Deno, its boundary directory holds a `mod.ts` that **exports**
+its types:
+
+```ts
+// providers/hooks/mod.ts
+import * as project from "@buldoz-dev/buldoz/provider";
+
+export class Webhook extends project.Resource {
+  static override fields = {
+    url: project.input("string"),
+    token: project.input("string", { sensitive: true, required: false }),
+    hook_id: project.output("string", { identifier: true }),
+  };
+
+  async create(desired: project.Values, ctx: project.Context) {
+    const response = await fetch("https://hooks.internal/hooks", {
+      method: "POST",
+      body: JSON.stringify(desired),
+    });
+    if (response.status === 429) throw new project.Throttled("slow down");
+    return { hook_id: (await response.json()).id };
+  }
+  async read(identifier: project.Values, ctx: project.Context) {/* the values, or null when absent */}
+  async update(
+    identifier: project.Values,
+    desired: project.Values,
+    prior: project.Values,
+    ctx: project.Context,
+  ) {}
+  async delete(identifier: project.Values, prior: project.Values, ctx: project.Context) {/* idempotent */}
+}
+```
+
+```toml
+# buldoz.toml
+[providers]
+hooks = { project = "providers/hooks", runtime = "deno", allow = { net = ["hooks.internal"] } }
+```
+
+- `runtime` defaults to `[project] runtime`; the project's `deno.json` maps `@buldoz-dev/buldoz/provider` and
+  `@buldoz-dev/buldoz/provider-host` (the worker the engine runs). The program uses
+  `b.providers.hooks.Webhook` (Python programs `buldoz.providers.hooks.Webhook`) with no provider declaration.
+- Field types: `string`, `integer`, `number`, `boolean`, `object`, `array`, `any`;
+  `project.input(type,
+  {required, sensitive, default, createOnly, doc, tags})`,
+  `project.output(type, {identifier, sensitive, doc})`. Statics: `schemaVersion` (with
+  `upgrade(state, fromVersion)`), `ownership = "tags"` (one `tags: true` object input, `read` and `list`),
+  `timeouts`, `createBeforeDestroy`, `description`. Without `read` the type is not observable; without
+  `update` every change replaces. `new project.Secret(value)` marks an output sensitive.
+- Errors: throw `project.Transient`, `Throttled`, `NotFound`, `Invalid`, `Forbidden`, …
+  (`{ code, retryAfter }`); anything else is `Fatal` with its stack.
+- **The worker is the provider process.** The engine runs `deno run <flags> @buldoz-dev/buldoz/provider-host`
+  and talks to it like to any provider: the host does the go-plugin handshake (AutoMTLS with the engine's
+  certificate) and serves the provider protocol over gRPC on a Unix socket, natively in Deno (`node:http2`, no
+  other dependency). What the provider prints goes to the engine's log, its sensitive values `<redacted>`.
+- **Deny-all sandbox.** The worker runs with Deno's permission flags from `allow`: no network, processes, FFI
+  or system information; reads of the boundary, its `code` dirs and its temp dir (`ctx.tmp`) only; writes to
+  the temp dir only.
+  `allow = { run = true, net = ["host"] | true, read = [paths], write = [paths],
+  env = ["NAME", "PREFIX_*"] }`
+  opens each. A refusal fails the operation naming the `allow` key; a project file imported from outside the
+  boundary is refused at load (`ProviderImportOutsideBoundary`: move it in, or list its directory in `code`).
+- **Environment: a variable passed is a variable readable.** The provider reads every variable the engine
+  passes it — `pass_env` (e.g. `pass_env = ["HOOKS_TOKEN"]`) and `env` — without listing it again, plus
+  `TMPDIR`. `allow.env` is for the variables the engine passes anyway but not for the provider (its allowlist:
+  `HOME`, `PATH`, `LANG`, proxies…), readable only when named.
+- **What the host itself needs**, besides `allow`: its socket (`--allow-net=unix:<worker>/plugin.sock`, and
+  read/write of that path), its declaration file, and the three go-plugin variables — deleted and revoked
+  before the provider's code loads.
+
 ## Generated `.d.ts` stubs
 
 `b.providers` is typed loosely by itself (classes built at runtime). `bdz sdk stubs` (engine ≥ F2) renders one

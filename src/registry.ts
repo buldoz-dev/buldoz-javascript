@@ -67,6 +67,15 @@ export function bundle(ns: string): Bundle {
   return opened;
 }
 
+/**
+ * Is `ns` a project provider's namespace? The engine marks its hello entry
+ * (`"project": true`, engine spec 19 § Types and the registry): the program
+ * needs no provider declaration, the backend is `{kind: ns, config: {}}`.
+ */
+export function isProjectNamespace(ns: string): boolean {
+  return Boolean(hello().registries?.[ns]?.project);
+}
+
 export function resetBundles(): void {
   bundles.clear();
 }

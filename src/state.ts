@@ -14,7 +14,11 @@ export interface Hello {
   stack: string;
   project?: string;
   config?: Record<string, Json>;
-  registries?: Record<string, { root: string; path: string }>;
+  // a project provider's entry is marked `project: true` (engine spec 19), with its `code` dirs and `builtin` name
+  registries?: Record<
+    string,
+    { root: string; path: string; project?: boolean; code?: string[]; builtin?: string }
+  >;
   previous_stacks?: string[];
   mode?: string;
   [key: string]: Json;

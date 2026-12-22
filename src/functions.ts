@@ -19,6 +19,11 @@
  * the lock-backed `lookup` RPC of kind `fn:<pinned ref>`, no backend and
  * `args: {"args": […]}` (20 § Synth-time results). `apply` over a result
  * resolves its arguments like any value known at plan (12 § A4).
+ *
+ * `b.fn.templatefile(path, vars)` is the one built-in whose binding is not
+ * its entry's signature (20 § templatefile@1, 12 § A10): it reads the file
+ * at synth and calls `buldoz::templatefile@1` over its text, so no path
+ * reaches the IR.
  */
 import { BuldozError, UnknownAtSynth } from "./errors.ts";
 import { here } from "./origin.ts";
@@ -156,14 +161,65 @@ export interface BuiltinFunctions {
 
 let builtin: { key: string; fns: Json } | null = null;
 
+function builtinFunctions(): Json {
+  const loaded = bundle("buldoz");
+  const key = `${loaded.root}\0${loaded.path}`;
+  if (builtin === null || builtin.key !== key) builtin = { key, fns: functionsOf("buldoz", loaded) };
+  return builtin.fns;
+}
+
+/**
+ * `b.fn.templatefile(path, vars)`: the Terraform template file at `path` — a
+ * string (relative to the program root) or a `URL` — read now, its bytes
+ * decoded as UTF-8 with their line ends and byte order mark kept; the result
+ * is the lazy `buldoz::templatefile@1` call over its text and `vars` (20 §
+ * templatefile@1). A file that cannot be read as UTF-8 is `fe.invalid_value`.
+ */
+export function templatefile(path: string | URL, vars: Record<string, unknown> = {}): Output<string> {
+  const origin = here();
+  if (!(typeof path === "string" || path instanceof URL)) {
+    throw new BuldozError(
+      "templatefile: the path must be a string or a URL known at synth, not " +
+        (path === null
+          ? "null"
+          : typeof path === "object"
+          ? (path as object).constructor?.name ?? "an object"
+          : typeof path),
+      origin,
+      "fe.invalid_value",
+    );
+  }
+  if (vars === null || typeof vars !== "object" || Array.isArray(vars) || vars instanceof Output) {
+    throw new BuldozError(
+      "templatefile: vars must be an object of names to values",
+      origin,
+      "fe.invalid_value",
+    );
+  }
+  const shown = typeof path === "string" ? path : path.href;
+  const file = typeof path === "string" && !path.startsWith("/") ? `${program().root}/${path}` : path;
+  let bytes: Uint8Array;
+  try {
+    bytes = Deno.readFileSync(file);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.split(":")[0] : String(error);
+    throw new BuldozError(`templatefile: cannot read '${shown}': ${reason}`, origin, "fe.invalid_value");
+  }
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new BuldozError(`templatefile: '${shown}' is not UTF-8`, origin, "fe.invalid_value");
+  }
+  return builtinFunctions().templatefile(text, vars);
+}
+
 /** `b.fn.cidrsubnet(…)`: the engine's built-in functions (20 § The built-in provider). */
 export const fn: BuiltinFunctions = new Proxy({} as Json, {
   get(_, prop) {
     if (typeof prop === "symbol" || prop === "then") return undefined;
-    const loaded = bundle("buldoz");
-    const key = `${loaded.root}\0${loaded.path}`;
-    if (builtin === null || builtin.key !== key) builtin = { key, fns: functionsOf("buldoz", loaded) };
-    return builtin.fns[prop];
+    if (prop === "templatefile") return templatefile;
+    return builtinFunctions()[prop];
   },
 });
 

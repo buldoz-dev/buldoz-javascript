@@ -32,6 +32,10 @@ b.export("size", sized);
 const port: b.Output<number> = fake.fn.parsePort("80");
 const joined: b.Output<string> = fake.fn.concat("-", "a", dlq.arn, "c");
 const subnet: b.Output<string> = b.fn.cidrsubnet("10.0.0.0/16", 8, port);
+const page: b.Output<string> = b.fn.templatefile("web.tftpl", { port, arn: dlq.arn });
+const relative: b.Output<string> = b.fn.templatefile(new URL("./web.tftpl", import.meta.url));
+b.export("page", page);
+b.export("relative", relative);
 b.export("joined", joined);
 b.export("subnet", subnet);
 `;
@@ -47,6 +51,13 @@ const WRONG_BUILTIN_ARG = `
 import * as b from "@buldoz-dev/buldoz";
 
 b.export("x", b.fn.cidrsubnet("10.0.0.0/16", "8", 3));
+`;
+
+// 20 § templatefile@1: the path is known at synth, not an Output (the file is read then)
+const TEMPLATE_PATH_OUTPUT = `
+import * as b from "@buldoz-dev/buldoz";
+
+b.export("x", b.fn.templatefile(b.providers.fake.fn.echo("web.tftpl"), {}));
 `;
 
 // fake:Member requires args (groupId, memberName): the constructor's args parameter is required
@@ -89,7 +100,12 @@ Deno.test("the stub catches a missing required args object", async () => {
   }
 });
 
-for (const [what, code] of [["provider", WRONG_FN_ARG], ["built-in", WRONG_BUILTIN_ARG]]) {
+for (
+  const [what, code] of [["provider", WRONG_FN_ARG], ["built-in", WRONG_BUILTIN_ARG], [
+    "templatefile",
+    TEMPLATE_PATH_OUTPUT,
+  ]]
+) {
   Deno.test(`the stub types a ${what} function's parameters`, async () => {
     const result = await check(code);
     if (result.ok) throw new Error(`deno check passed; the stub should refuse a number/string mix-up`);

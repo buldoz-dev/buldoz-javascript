@@ -27,8 +27,18 @@ const CONFIG = { "fake:region": "eu-west-3", "fake:account": "000000000001" };
 
 type Call = [string, Json[], Json];
 
-async function run(source: string, calls: Call[] = []): Promise<Json> {
+async function run(
+  source: string,
+  calls: Call[] = [],
+  files: Record<string, Uint8Array> = {},
+): Promise<Json> {
   const root = await Deno.makeTempDir({ prefix: "bdz-fn-" });
+  for (const [name, bytes] of Object.entries(files)) {
+    if (name.includes("/")) {
+      await Deno.mkdir(`${root}/${name.slice(0, name.lastIndexOf("/"))}`, { recursive: true });
+    }
+    await Deno.writeFile(`${root}/${name}`, bytes);
+  }
   await Deno.writeTextFile(
     `${root}/main.ts`,
     `import * as b from "@buldoz-dev/buldoz";\nconst { fake } = b.providers;\n${source}`,
@@ -44,9 +54,13 @@ async function run(source: string, calls: Call[] = []): Promise<Json> {
   });
 }
 
-async function failure(source: string, calls: Call[] = []): Promise<BuldozError | RpcError> {
+async function failure(
+  source: string,
+  calls: Call[] = [],
+  files: Record<string, Uint8Array> = {},
+): Promise<BuldozError | RpcError> {
   try {
-    await run(source, calls);
+    await run(source, calls, files);
   } catch (error) {
     if (error instanceof BuldozError || error instanceof RpcError) return error;
     throw error;
@@ -135,6 +149,71 @@ for (
     );
   });
 }
+
+// ---------------------------------------------------------------------------- templatefile (FN6)
+
+const utf8 = (text: string) => new TextEncoder().encode(text);
+
+Deno.test("b.fn.templatefile reads the file and calls over its text", async () => {
+  const text = "\ufeffport=${port}\r\n%{ for n in names ~}\n${n} \u00e9\n%{ endfor ~}\n";
+  const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...utf8(text.slice(1))]);
+  const ir = await run(
+    `
+    const web = new fake.Tagged("web", { name: "web" });
+    new fake.Named("a", { name: "a", target: b.fn.templatefile("templates/web.tftpl", { port: 80, names: ["x"] }) });
+    new fake.Named("u", {
+      name: "u",
+      target: b.fn.templatefile(new URL("./templates/web.tftpl", import.meta.url), { port: web.endpoint, names: [] }),
+    });
+  `,
+    [],
+    { "templates/web.tftpl": bytes },
+  );
+  const a = props(ir, "a").Target;
+  assertEquals(withoutOrigin(a), {
+    $t: "fn",
+    fn: "buldoz::templatefile@1",
+    args: [text, { port: 80, names: ["x"] }],
+  });
+  assert(a.origin.file.startsWith("main.ts") && a.origin.line === 5, JSON.stringify(a.origin));
+  assertEquals(props(ir, "u").Target.args, [text, {
+    port: { $t: "ref", address: "web", path: ["Endpoint"] },
+    names: [],
+  }]);
+  assert(!JSON.stringify(ir).includes("tftpl"), "a path reached the IR");
+});
+
+for (
+  const [call, message] of [
+    [`b.fn.templatefile("missing.tftpl")`, "cannot read 'missing.tftpl'"],
+    [`b.fn.templatefile(".")`, "cannot read '.'"],
+    [`b.fn.templatefile("latin1.tftpl")`, "'latin1.tftpl' is not UTF-8"],
+    [`b.fn.templatefile("ok.tftpl", ["a"] as never)`, "vars must be an object"],
+    [`b.fn.templatefile(new fake.Tagged("w", { name: "w" }).endpoint as never)`, "known at synth"],
+  ]
+) {
+  Deno.test(`${call}: fe.invalid_value at the call`, async () => {
+    const error = await failure(`${call};\nnew fake.Tagged("t", { name: "t" });`, [], {
+      "latin1.tftpl": new Uint8Array([0xe9, 0x74, 0xe9]),
+      "ok.tftpl": utf8("ok"),
+    });
+    assert(error.code === "fe.invalid_value" && error.message.includes(message), error.message);
+    assert(
+      error instanceof BuldozError && error.origin?.line === 3,
+      JSON.stringify((error as BuldozError).origin),
+    );
+  });
+}
+
+Deno.test("b.fn.templatefile refuses a sensitive variable", async () => {
+  const error = await failure(`b.fn.templatefile("t.tftpl", { pw: b.secretRef("ssm:/x") });`, [], {
+    "t.tftpl": utf8("${pw}"),
+  });
+  assert(
+    error.code === "fe.sensitive_function_arg" && error.message.includes("'vars' is sensitive"),
+    error.message,
+  );
+});
 
 Deno.test("inspecting a result is a locked fn: lookup, once per call", async () => {
   const ir = await run(

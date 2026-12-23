@@ -30,6 +30,9 @@
  * (stdout carries the handshake line only) through a redactor: every
  * sensitive value an operation received or returned is `<redacted>` in what
  * the provider prints (19 § Secrets). The engine captures stderr as log lines.
+ * With `"action_tags": true` in the declaration, the lines printed while an
+ * `Apply` is served carry its tag and its end line precedes the answer
+ * (`host/tags.ts`, 19 § The worker): the engine folds them under the action.
  * A module outside the read allowance (a project file outside the boundary
  * and its `code` dirs) is refused by Deno; the host names it
  * `ProviderImportOutsideBoundary` (19 § Import boundary) and exits.
@@ -38,6 +41,7 @@ import { format } from "node:util";
 import { type Method, RpcError, Server, Status } from "./host/grpc.ts";
 import * as m from "./host/messages.ts";
 import { ProjectProvider, refusal, REFUSED, SecretValues } from "./host/project.ts";
+import { ActionTags } from "./host/tags.ts";
 import { generateCertificate, rawBase64 } from "./host/x509.ts";
 import { compileEntries, isResourceClass, type Log, ProjectError, type ResourceClass } from "./provider.ts";
 
@@ -59,6 +63,7 @@ interface Declaration {
   project: string;
   code: string[];
   root: string;
+  actionTags: boolean;
 }
 
 class Refused extends Error {}
@@ -73,9 +78,10 @@ function writeAll(file: { writeSync(p: Uint8Array): number }, text: string): voi
   while (done < data.length) done += file.writeSync(data.subarray(done));
 }
 
-/** The console of the provider: stderr, redacted (module doc). */
-function redirectConsole(secrets: SecretValues): void {
-  const write = (...args: unknown[]) => writeAll(Deno.stderr, secrets.redact(format(...args)) + "\n");
+/** The console of the provider: stderr, redacted, tagged while it serves an `Apply` (module doc). */
+function redirectConsole(secrets: SecretValues, tags: ActionTags): void {
+  const write = (...args: unknown[]) =>
+    writeAll(Deno.stderr, tags.prefix(secrets.redact(format(...args)) + "\n"));
   const target = console as unknown as Record<string, unknown>;
   for (const name of ["log", "info", "debug", "warn", "error", "trace"]) target[name] = write;
 }
@@ -190,6 +196,7 @@ function readDeclaration(path: string): Declaration {
     project: parsed.project as string,
     root: parsed.root as string,
     code: Array.isArray(parsed.code) ? parsed.code.map(String) : [],
+    actionTags: parsed.action_tags === true,
   };
 }
 
@@ -316,7 +323,8 @@ export async function main(args: string[] = Deno.args): Promise<number> {
       1,
     );
   }
-  redirectConsole(secrets); // before any provider code runs (19 § Secrets)
+  const tags = new ActionTags((text) => writeAll(Deno.stderr, text));
+  redirectConsole(secrets, tags); // before any provider code runs (19 § Secrets)
   let declaration: Declaration;
   let loaded: Awaited<ReturnType<typeof loadProvider>>;
   try {
@@ -351,6 +359,7 @@ export async function main(args: string[] = Deno.args): Promise<number> {
     code: declaration.code,
     secrets,
     log: logFor(declaration.kind),
+    tags: declaration.actionTags ? tags : null, // the engine folds each action's lines (19 § The worker)
   });
   const clientCert = host.PLUGIN_CLIENT_CERT;
   const cert = clientCert ? generateCertificate() : null;

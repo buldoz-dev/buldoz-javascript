@@ -22,7 +22,9 @@
  *   merged into the tag map, put-style tag writes that keep foreign keys,
  *   `prior` = last applied inputs over the last observed values, the
  *   action's deadline in `ctx.deadline`), sensitive inputs and outputs
- *   redacted from errors and from the worker's output;
+ *   redacted from errors and from the worker's output; with action tags
+ *   (`tags`, host/tags.ts) its lines carry the call's tag and its end line
+ *   precedes the answer;
  * - every other `buldoz.v1` RPC answers `Invalid` (`NotServed`) or
  *   `UNIMPLEMENTED`, as the Python host.
  */
@@ -39,6 +41,7 @@ import {
 import { type Method, RpcError, Status } from "./grpc.ts";
 import * as m from "./messages.ts";
 import type { Message, Schema } from "./protobuf.ts";
+import type { ActionTags } from "./tags.ts";
 
 const REDACTED = "<redacted>";
 /** Values shorter than this are not redacted from the output stream ("1", "true" would garble it). */
@@ -286,6 +289,8 @@ export interface ProjectOptions {
   code: readonly string[];
   secrets: SecretValues;
   log: Log;
+  /** Tags each `Apply`'s lines (the declaration's `action_tags`, host/tags.ts); none: untagged. */
+  tags?: ActionTags | null;
 }
 
 /** The services of one project provider (module doc). */
@@ -662,6 +667,12 @@ export class ProjectProvider {
   }
 
   async apply(request: Message): Promise<Message> {
+    const tags = this.options.tags;
+    if (tags) return await tags.run(request.client_token, () => this.#serveApply(request));
+    return await this.#serveApply(request);
+  }
+
+  async #serveApply(request: Message): Promise<Message> {
     const spec = this.spec(request.type);
     try {
       return await this.#apply(spec, request);

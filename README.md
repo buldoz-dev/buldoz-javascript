@@ -146,7 +146,9 @@ hooks = { project = "providers/hooks", runtime = "deno", allow = { net = ["hooks
 - **The worker is the provider process.** The engine runs `deno run <flags> @buldoz-dev/buldoz/provider-host`
   and talks to it like to any provider: the host does the go-plugin handshake (AutoMTLS with the engine's
   certificate) and serves the provider protocol over gRPC on a Unix socket, natively in Deno (`node:http2`, no
-  other dependency). What the provider prints goes to the engine's log, its sensitive values `<redacted>`.
+  other dependency). What the provider prints goes to the engine's log, its sensitive values `<redacted>`;
+  what it prints while it serves an apply is tagged with that action (`[bdz:<tag>]`, when the engine asks with
+  `action_tags`), so the engine shows it folded under the action even when several run at once.
 - **Deny-all sandbox.** The worker runs with Deno's permission flags from `allow`: no network, processes, FFI
   or system information; reads of the boundary, its `code` dirs and its temp dir (`ctx.tmp`) only; writes to
   the temp dir only.

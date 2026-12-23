@@ -34,6 +34,8 @@ export interface Options {
   cookie?: boolean;
   /** false: the client presents no certificate (AutoMTLS requires one). */
   present?: boolean;
+  /** The declaration's `action_tags` (19 § The worker: the engine asks for them). */
+  actionTags?: boolean;
 }
 
 export interface Reply {
@@ -171,7 +173,15 @@ export async function startWorker(boundary: string, options: Options = {}): Prom
   const declaration = `${dir}/declaration.json`;
   await Deno.writeTextFile(
     declaration,
-    JSON.stringify({ kind, project: boundary, code: [], root: PROVIDERS, allow, runtime: "deno" }),
+    JSON.stringify({
+      kind,
+      project: boundary,
+      code: [],
+      root: PROVIDERS,
+      allow,
+      runtime: "deno",
+      ...(options.actionTags ? { action_tags: true } : {}),
+    }),
   );
   const socket = `${dir}/plugin.sock`;
   const tmp = `${dir}/tmp`;

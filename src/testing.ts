@@ -28,6 +28,10 @@
  * The entry is imported with a fresh cache key, so its own declarations run
  * on every call; modules it imports keep their state across calls (as
  * Python's module cache does there).
+ *
+ * `projectNamespaces` and `builtins` mark registries as the engine marks a
+ * project provider's (`project: true`) and a built-in's (`builtin`, e.g.
+ * `{cmd: "command"}` for `Command`, engine spec 19 § bdz.Command).
  */
 import type { Transport } from "./channel.ts";
 import { RpcError } from "./errors.ts";
@@ -54,6 +58,10 @@ export interface SynthOptions {
   answers?: { known?: Json[]; stack_read?: Json[] };
   /** hello's `previous_stacks` (a stack rename, 14). */
   previousStacks?: string[];
+  /** Project providers' namespaces (engine spec 19): marked `project: true`, as the engine marks them. */
+  projectNamespaces?: string[];
+  /** `{ns: "command"}` for a `project = "buldoz:command"` provider (19 § bdz.Command, `@buldoz-dev/buldoz/command`). */
+  builtins?: Record<string, string>;
 }
 
 function same(a: Json, b: Json): boolean {
@@ -160,6 +168,11 @@ export async function synth(entry: string | URL, options: SynthOptions = {}): Pr
     const manifest = JSON.parse(Deno.readTextFileSync(`${path}/manifest.json`));
     const absolute = Deno.realPathSync(path);
     hello.registries![ns] = { root: manifest.root, path: absolute };
+    const builtin = options.builtins?.[ns];
+    if (builtin !== undefined || options.projectNamespaces?.includes(ns)) {
+      hello.registries![ns].project = true;
+    }
+    if (builtin !== undefined) hello.registries![ns].builtin = builtin;
   }
   const lock = typeof options.lock === "string"
     ? JSON.parse(Deno.readTextFileSync(options.lock))

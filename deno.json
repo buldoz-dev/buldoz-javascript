@@ -7,14 +7,16 @@
     "./synth": "./src/synth.ts",
     "./testing": "./src/testing.ts",
     "./provider": "./src/provider.ts",
-    "./provider-host": "./src/provider_host.ts"
+    "./provider-host": "./src/provider_host.ts",
+    "./command": "./src/command.ts"
   },
   "imports": {
     "@buldoz-dev/buldoz": "./src/mod.ts",
     "@buldoz-dev/buldoz/synth": "./src/synth.ts",
     "@buldoz-dev/buldoz/testing": "./src/testing.ts",
     "@buldoz-dev/buldoz/provider": "./src/provider.ts",
-    "@buldoz-dev/buldoz/provider-host": "./src/provider_host.ts"
+    "@buldoz-dev/buldoz/provider-host": "./src/provider_host.ts",
+    "@buldoz-dev/buldoz/command": "./src/command.ts"
   },
   "tasks": {
     "check": "deno check src/ tests/ scripts/ conformance/",

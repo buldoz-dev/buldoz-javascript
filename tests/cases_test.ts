@@ -12,11 +12,15 @@ import { type Json, REPO, synth } from "./host.ts";
 
 const CASES_DIR = `${REPO}/vendor/buldoz/conformance/fixtures/frontend-cases`;
 const PROGRAMS = `${REPO}/conformance`;
-// a case's `registries` (12 § A8): the fake bundle, and the engine's built-in one (`buldoz`, 20)
+// a case's `registries` (12 § A8): the fake bundle, the engine's built-in one (`buldoz`, 20), and `cmd`, the
+// bundle of the provider SDK's `buldoz:command` built-in (engine spec 19 § bdz.Command)
 const BUNDLES: Record<string, string> = {
   fake: `${REPO}/vendor/buldoz/docs/specs/m0/fake-registry`,
   buldoz: `${REPO}/vendor/buldoz/builtin-registry`,
+  cmd: `${CASES_DIR}/_registries/cmd`,
 };
+// what hello says of a case's registry besides its root and path (the engine's HELLO_MARKS, 06 § Methods, 19)
+const HELLO_MARKS: Record<string, Json> = { cmd: { project: true, builtin: "command", code: [] } };
 const CASES = [...Deno.readDirSync(CASES_DIR)]
   .filter((e) => e.isDirectory && exists(`${CASES_DIR}/${e.name}/case.json`))
   .map((e) => e.name)
@@ -82,7 +86,7 @@ function registries(kase: Json): Record<string, { root: string; path: string }> 
   return Object.fromEntries(
     (kase.registries ?? ["fake"]).map((ns: string) => [
       ns,
-      { root: load(`${BUNDLES[ns]}/manifest.json`).root, path: BUNDLES[ns] },
+      { root: load(`${BUNDLES[ns]}/manifest.json`).root, path: BUNDLES[ns], ...HELLO_MARKS[ns] },
     ]),
   );
 }

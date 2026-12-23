@@ -1,11 +1,12 @@
 /**
- * The worker host's own codecs: the protocol buffers subset (src/host/protobuf.ts) and the AutoMTLS
- * certificate (src/host/x509.ts).
+ * The worker host's own codecs: the protocol buffers subset (src/host/protobuf.ts), the AutoMTLS
+ * certificate (src/host/x509.ts) and the action tags' line format (src/host/tags.ts).
  */
 import { createPrivateKey, X509Certificate } from "node:crypto";
 import { canonicalize } from "../src/jcs.ts";
 import { decode, encode, type Schema } from "../src/host/protobuf.ts";
 import { generateCertificate, rawBase64 } from "../src/host/x509.ts";
+import { actionTag, ActionTags } from "../src/host/tags.ts";
 
 function expect(actual: unknown, wanted: unknown): void {
   const text = (v: unknown) =>
@@ -70,4 +71,25 @@ Deno.test("x509: a self-signed P-256 certificate for localhost (go-plugin's shap
   expect(parsed.checkPrivateKey(createPrivateKey(key)), true);
   expect(rawBase64(der).includes("="), false);
   expect(new Uint8Array(parsed.raw), der);
+});
+
+Deno.test("action tags: the client token's first 16 safe characters; lines prefixed inside run only", async () => {
+  expect(
+    ["", "abc", "0123456789abcdef-tail", "a b", "_-Az09"].map(actionTag),
+    [null, "abc", "0123456789abcdef", null, "_-Az09"],
+  );
+  const written: string[] = [];
+  const tags = new ActionTags((text) => written.push(text));
+  expect(tags.prefix("outside\n"), "outside\n");
+  const result = await tags.run("tok-1", async () => {
+    await Promise.resolve();
+    written.push(tags.prefix("one\ntwo\n"));
+    return 7;
+  });
+  expect([result, written], [7, ["[bdz:tok-1] one\n[bdz:tok-1] two\n", "[bdz:tok-1]\n"]]);
+  let thrown = false;
+  await tags.run("tok-2", () => Promise.reject(new Error("x"))).catch(() => thrown = true);
+  expect([thrown, written.at(-1)], [true, "[bdz:tok-2]\n"]); // the end line on an error too
+  await tags.run("", () => Promise.resolve(written.push(tags.prefix("untagged\n"))));
+  expect(written.slice(-1), ["untagged\n"]);
 });

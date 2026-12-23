@@ -362,6 +362,79 @@ Deno.test("worker: the provider's output goes to stderr, its sensitive values re
   check(!stderr.includes("tok-123456") && !stderr.includes("pw-98765"), stderr);
 });
 
+/** The lines tagged `tag` (prefix removed) and the positions of its end lines, in `lines`. */
+function tagged(lines: string[], tag: string): { text: string[]; at: number[]; ends: number[] } {
+  const prefix = `[bdz:${tag}] `;
+  const out = { text: [] as string[], at: [] as number[], ends: [] as number[] };
+  lines.forEach((line, i) => {
+    if (line === `[bdz:${tag}]`) out.ends.push(i);
+    else if (line.startsWith(prefix)) {
+      out.text.push(line.slice(prefix.length));
+      out.at.push(i);
+    }
+  });
+  return out;
+}
+
+Deno.test("worker: action tags — each Apply's lines carry its tag, then its end line (19 § The worker)", async () => {
+  const worker = await started(SAMPLE, { actionTags: true });
+  const chatty = (target: string, token: string) =>
+    unary(worker, "Apply", create("probe:Probe", { action: "chatty", target }, { client_token: token }));
+  // concurrent: slow's wait straddles quick's whole call
+  const [slow, quick] = await Promise.all([
+    chatty("slow:300", "tok-slow-0123456789abcdef"),
+    chatty("quick:10", "tok-quick"),
+  ]);
+  expect([slow.done.pid, quick.done.pid], [
+    'probe/probe:Probe/{"probe_id":"p-chatty"}',
+    'probe/probe:Probe/{"probe_id":"p-chatty"}',
+  ]);
+  const failed = (await chatty("fail:0", "tok-fail")).error; // an error answer ends its call too
+  expect(failed.raw.code, "Invalid");
+  await chatty("untagged:0", ""); // no client token: no tag, no end line
+  await chatty("unsafe:0", "tok with spaces"); // not [0-9A-Za-z_-]: untagged
+  const { stderr } = await worker.shutdown();
+  const lines = stderr.split("\n");
+  const said = (label: string) => [
+    `${label} first`,
+    `${label} second`,
+    `${label} third`,
+    `INFO buldoz.project.probe: ${label} logged`,
+  ];
+  const calls = { slow: "tok-slow-0123456", quick: "tok-quick", fail: "tok-fail" }; // 16 characters at most
+  for (const [label, tag] of Object.entries(calls)) {
+    const { text, at, ends } = tagged(lines, tag);
+    expect(text, said(label));
+    check(
+      ends.length === 1 && at.every((i) => i < ends[0]),
+      `${tag}: one end line, after its lines\n${stderr}`,
+    );
+  }
+  // the calls overlapped, and each line kept its own call's tag
+  const slowLines = tagged(lines, calls.slow);
+  const quickEnd = tagged(lines, calls.quick).ends[0];
+  check(slowLines.at[0] < quickEnd && quickEnd < slowLines.at[1], `not interleaved:\n${stderr}`);
+  for (const label of ["untagged", "unsafe"]) {
+    for (const line of said(label)) check(lines.includes(line), `${line} missing or tagged:\n${stderr}`);
+  }
+  check(lines.filter((l) => l.startsWith("[bdz:")).length === 15, stderr); // 3 × (4 lines + 1 end)
+});
+
+Deno.test("worker: without action_tags in the declaration, no line is tagged", async () => {
+  const worker = await started();
+  await unary(
+    worker,
+    "Apply",
+    create("probe:Probe", { action: "chatty", target: "plain:0" }, { client_token: "tok-plain" }),
+  );
+  const { stderr } = await worker.shutdown();
+  check(
+    stderr.includes("plain first\n") && stderr.includes("INFO buldoz.project.probe: plain logged"),
+    stderr,
+  );
+  check(!stderr.includes("[bdz:"), stderr);
+});
+
 Deno.test("worker: deny-all refusals name the allow key (19 § Allowances); declared ones pass", async () => {
   const outside = await Deno.makeTempDir({ prefix: "bdz-outside-" });
   Deno.writeTextFileSync(`${outside}/in`, "x");

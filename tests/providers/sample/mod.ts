@@ -40,6 +40,15 @@ export class Probe extends project.Resource {
         console.log(`printing ${desired.target} and ${desired.password}`);
         ctx.log.info(`logging ${desired.password}`);
         break;
+      case "chatty": { // target "<label>:<ms>": a line, a wait, two more (action tags: concurrent applies)
+        const [label, ms] = String(desired.target).split(":");
+        console.log(`${label} first`);
+        await new Promise((resolve) => setTimeout(resolve, Number(ms)));
+        console.log(`${label} second\n${label} third`);
+        ctx.log.info(`${label} logged`);
+        if (label === "fail") throw new project.Invalid(`${label} refused`);
+        break;
+      }
       case "context":
         return {
           probe_id: "p-context",

@@ -146,7 +146,9 @@ hooks = { project = "providers/hooks", runtime = "deno", allow = { net = ["hooks
 - **The worker is the provider process.** The engine runs `deno run <flags> @buldoz-dev/buldoz/provider-host`
   and talks to it like to any provider: the host does the go-plugin handshake (AutoMTLS with the engine's
   certificate) and serves the provider protocol over gRPC on a Unix socket, natively in Deno (`node:http2`, no
-  other dependency). What the provider prints goes to the engine's log, its sensitive values `<redacted>`.
+  other dependency). What the provider prints goes to the engine's log, its sensitive values `<redacted>`;
+  what it prints while it serves an apply is tagged with that action (`[bdz:<tag>]`, when the engine asks with
+  `action_tags`), so the engine shows it folded under the action even when several run at once.
 - **Deny-all sandbox.** The worker runs with Deno's permission flags from `allow`: no network, processes, FFI
   or system information; reads of the boundary, its `code` dirs and its temp dir (`ctx.tmp`) only; writes to
   the temp dir only.
@@ -161,6 +163,41 @@ hooks = { project = "providers/hooks", runtime = "deno", allow = { net = ["hooks
 - **What the host itself needs**, besides `allow`: its socket (`--allow-net=unix:<worker>/plugin.sock`, and
   read/write of that path), its declaration file, and the three go-plugin variables — deleted and revoked
   before the provider's code loads.
+
+## Commands (`bdz.Command`)
+
+`Command` (`@buldoz-dev/buldoz/command`) runs a command at create, update and delete, through the provider
+SDK's built-in project provider `buldoz:command` (engine spec 19 § bdz.Command). The built-in is
+buldoz-python's and runs on Python whatever `[project] runtime` says; a Deno program declares it as is:
+
+```toml
+# buldoz.toml
+[providers]
+cmd = { project = "buldoz:command" } # allow.run is implied
+```
+
+```ts
+import * as b from "@buldoz-dev/buldoz";
+import { Command } from "@buldoz-dev/buldoz/command";
+
+new Command("seed-db", {
+  create: ["./ops/seed.sh", db.endpoint], // argv: run directly, no shell
+  delete: "./ops/unseed.sh || true", // string: run with the interpreter (default ["/bin/sh", "-c"])
+  environment: { PGPASSWORD: b.secretRef("ssm:/db/password") },
+  dir: "ops",
+  triggers: [schemaHash], // a change replaces the command (lifecycle.replace_on)
+}, { additionalSecretOutputs: ["stdout"] });
+```
+
+It emits the node buldoz-python's `buldoz.command.Command` emits for the same program: in the namespace of the
+one `buldoz:command` provider (several: pass `{ provider }`; none: `fe.no_provider` naming the line to add);
+without `update` any change of an input replaces (the delete command, then the create command);
+`additionalSecretOutputs: ["stdout"]` also hides the stream from the worker's log. `stdout` and `stderr` are
+recorded (digests), not referencable (`fe.not_referencable`): a result the program needs is a data source.
+**No callables**: a TypeScript function given as a command is refused at synth (`fe.invalid_value`) — there is
+no Deno built-in host; a `{ call: "module:function" }` names a Python function of a `code` dir.
+`b.providers.cmd.Command` is the raw registry class. In `testing.synth`, `builtins: { cmd: "command" }` marks
+the registry as the engine does.
 
 ## Generated `.d.ts` stubs
 

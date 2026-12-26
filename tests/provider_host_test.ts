@@ -128,6 +128,7 @@ Deno.test("worker: Describe and WhoAmI (the Python host's answers)", async () =>
     expect([described.kind, described.contract, described.concurrency.max_inflight], ["probe", 1, 8]);
     expect(described.pid_format, "probe/<type>/<JCS of the identifier>");
     expect(described.ownership_codec.keys.managed_by, "buldoz:managed-by");
+    expect(described.capabilities.observe_progress, true); // 05 § observe, silence timeout
     const who = await unary(worker, "WhoAmI", { phase: 2 });
     expect([who.principal, who.identity, who.ownership_codec.value_max], ["project:probe", {}, 256]);
     const credentials = await worker.call(`${EXT}UpdateCredentials`, {}, {}, {});
@@ -253,14 +254,19 @@ Deno.test("worker: observe, identify, import and tags (an observable tags type)"
         ? [r.request_id, "absent", json(r.absent.identifier)]
         : r.partial
         ? [r.request_id, "partial", r.partial.error.raw.code]
+        : r.progress
+        ? [r.request_id, "progress", r.progress.steps]
         : [r.request_id, "done"]
     );
     expect(summary, [
+      [1, "progress", 1], // a Progress after each call of the project's code that answered
       [1, "observation", 'probe/probe:Item/{"item_id":"i-1"}', m.VIA_BULK, "dev"],
       [1, "absent", { item_id: "i-9" }],
       [1, "done"],
+      [2, "progress", 1],
       [2, "observation", 'probe/probe:Item/{"item_id":"i-1"}', m.VIA_BULK, "dev"],
       [2, "done"],
+      [3, "progress", 1],
       [3, "done"],
       [4, "partial", "NotObservable"], // no read: never observed
       [4, "done"],

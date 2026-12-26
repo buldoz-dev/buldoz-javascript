@@ -516,7 +516,8 @@ export class ProjectProvider {
       config_schema: jv({ type: "object" }),
       identity_config: [],
       types,
-      capabilities: {},
+      // 05 § observe, silence timeout (Antoine 12-26): a Progress after every call of the project's code
+      capabilities: { observe_progress: true },
       ownership_codec: this.codec(),
       pid_format: `${this.kind}/<type>/<JCS of the identifier>`,
       concurrency: { max_inflight: 8 },
@@ -533,8 +534,10 @@ export class ProjectProvider {
     for (const req of request.requests as Message[]) {
       const spec = this.spec(req.type);
       const rid = req.request_id;
+      let steps = 0;
+      const progress = (): Message => ({ request_id: rid, progress: { steps: ++steps } });
       try {
-        yield* this.#observeOne(rid, spec, req, phase, config);
+        yield* this.#observeOne(rid, spec, req, phase, config, progress);
       } catch (error) {
         if (!(error instanceof CloudError)) throw error;
         yield { request_id: rid, partial: { error: errorMessage(error) } };
@@ -549,6 +552,7 @@ export class ProjectProvider {
     req: Message,
     phase: string,
     config: Values,
+    progress: () => Message,
   ): AsyncGenerator<Message> {
     if (req.by_ids || req.by_natural_key) {
       const which = req.by_ids ? "by_ids" : "by_natural_key";
@@ -575,6 +579,7 @@ export class ProjectProvider {
           : Object.fromEntries(spec.primary.map((k) => [k, (value as Values)[k]]));
         try {
           const view = await this.read(spec, identifier, phase, config);
+          yield progress(); // the call answered: a step of the request (05 § observe)
           if (via === m.VIA_READ) yield { request_id: rid, observation: this.observation(spec, view, via) };
           else views.push(view);
         } catch (error) {
@@ -592,7 +597,9 @@ export class ProjectProvider {
         [MARKER_PREFIX + "managed-by"]: req.by_owner.encoded_store_id,
         [MARKER_PREFIX + "stack"]: req.by_owner.encoded_stack,
       };
-      for (const view of await this.listOwned(spec, wanted, phase, config)) {
+      const views = await this.listOwned(spec, wanted, phase, config);
+      yield progress();
+      for (const view of views) {
         yield { request_id: rid, observation: this.observation(spec, view, m.VIA_BULK) };
       }
       return;

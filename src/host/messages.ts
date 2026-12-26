@@ -110,6 +110,7 @@ const Capabilities: Schema = {
   sink_schemes: [5, "string", "repeated"],
   kek_schemes: [6, "string", "repeated"],
   owned_types: [7, "bool"],
+  observe_progress: [9, "bool"], // 05 § observe, silence timeout
 };
 const OwnershipKeys: Schema = { managed_by: [1, "string"], stack: [2, "string"], address: [3, "string"] };
 export const OwnershipCodec: Schema = {
@@ -181,6 +182,7 @@ export const ObserveBatchResponse: Schema = {
   absent: [3, { identifier: [1, JsonValue] }],
   partial: [4, { error: [1, ErrorMessage] }],
   done: [5, Empty],
+  progress: [6, { steps: [1, "uint32"] }], // liveness only (Capabilities.observe_progress)
 };
 
 // --------------------------------------------------------------------------- Identify / Import

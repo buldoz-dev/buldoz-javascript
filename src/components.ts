@@ -1,19 +1,33 @@
 /**
  * Components (12 § B5): `ComponentResource` and the `group()` sugar.
  *
- * A component contributes one address segment (its name) to its children
- * and has no IR node of its own; its type is kept in each child's
- * `origin.components`. As in Pulumi, a component's options reach its
- * children, recursively, unless a child sets its own: `providers`/`provider`,
- * `protect`, `retainOnDelete`, `dependsOn` (added), `aliases` (every child
- * gets the matching alias). Options that only make sense on a node are
- * refused on a component.
+ * A component contributes one address segment (its name, `name:key` with the
+ * `key` option, as a resource's) to its children and has no IR node of its
+ * own; its type is kept in each child's `origin.components`. As in Pulumi, a
+ * component's options reach its children, recursively, unless a child sets
+ * its own: `providers`/`provider`, `protect`, `retainOnDelete`, `dependsOn`
+ * (added), `aliases` (every child gets the matching alias). Options that only
+ * make sense on a node are refused on a component.
+ *
+ * A component given in `dependsOn` (of a resource or of a component) stands
+ * for every resource declared under it, nested components' included, also
+ * those declared after the dependent: the addresses are expanded when synth
+ * ends (`expandComponentDependencies`), the IR names resources only.
+ * `component.providerFor(ns)` is the provider its children of namespace `ns`
+ * get; `defaultProvider(ns)` the one a top-level resource gets.
  */
 import { BuldozError } from "./errors.ts";
 import { nodeOrigin } from "./origin.ts";
 import { type Alias, checkOptions, type Options, Stack } from "./options.ts";
 import { isPlainObject } from "./output.ts";
-import { addressSegment, checkNoToken, Provider, Resource } from "./resource.ts";
+import {
+  addressSegment,
+  checkNoToken,
+  defaultProvider as resolveDefaultProvider,
+  Provider,
+  Resource,
+  type ResourceState,
+} from "./resource.ts";
 import { type Json, program } from "./state.ts";
 
 const COMPONENT = Symbol.for("buldoz.component");
@@ -47,7 +61,12 @@ function stateOf(value: Json): ComponentState | null {
   return value !== null && typeof value === "object" && COMPONENT in value ? value[COMPONENT] : null;
 }
 
-/** A group of resources with a type and a name, as in Pulumi. */
+/**
+ * A group of resources with a type and a name, as in Pulumi. The `key` option
+ * (Buldoz, as on a resource) gives the address segment `name:key` (01): one
+ * instance of a repeated component, e.g. a Terraform module call with `count`
+ * or `forEach`; a subclass forwards its options.
+ */
 export class ComponentResource {
   declare readonly [COMPONENT]: ComponentState;
 
@@ -72,6 +91,20 @@ export class ComponentResource {
 
   /** Accepted for Pulumi compatibility; components have no outputs of their own. */
   registerOutputs(_outputs?: Record<string, unknown>): void {}
+
+  /**
+   * The provider of namespace `ns` this component's children get when they
+   * name none (12 § B5): the one passed down by `providers` / `provider`
+   * (here or on an enclosing component), else the program's default
+   * (`defaultProvider(ns)`).
+   */
+  providerFor(ns: string): Provider {
+    const origin = nodeOrigin();
+    if (typeof ns !== "string" || !ns) {
+      throw new BuldozError("providerFor() takes a namespace, e.g. 'aws'", origin, "fe.invalid_option");
+    }
+    return this[COMPONENT].providers[ns] ?? resolveDefaultProvider(ns, origin);
+  }
 
   get addressPrefix(): string {
     return this[COMPONENT].addressPrefix;
@@ -109,11 +142,12 @@ function declareComponent(
   const prefix = prefixOf(parent);
   const inherited = inheritedOptions(parent);
   for (const dep of opts.dependsOn) {
-    if (!(dep instanceof Resource)) {
-      throw new BuldozError("dependsOn takes resources", origin, "fe.invalid_option");
+    if (!(dep instanceof Resource) && stateOf(dep) === null) {
+      throw new BuldozError("dependsOn takes resources and components", origin, "fe.invalid_option");
     }
   }
   const addressPrefix = prefix ? `${prefix}/${segment}` : segment;
+  checkNotInside(opts.dependsOn, addressPrefix, "component", origin);
   const state: ComponentState = {
     type,
     name,
@@ -139,6 +173,64 @@ function declareComponent(
   }
   components.set(addressPrefix, state);
   return state;
+}
+
+/**
+ * The provider of namespace `ns` a resource declared outside any component
+ * gets when it names none (12 § B6): `<ns>.default` from the config keys,
+ * else the only declared provider of `ns` (`fe.no_provider` /
+ * `fe.ambiguous_provider` otherwise, as for the resource).
+ */
+export function defaultProvider(ns: string): Provider {
+  const origin = nodeOrigin();
+  if (typeof ns !== "string" || !ns) {
+    throw new BuldozError("defaultProvider() takes a namespace, e.g. 'aws'", origin, "fe.invalid_option");
+  }
+  return resolveDefaultProvider(ns, origin);
+}
+
+/** The address prefix of a component (or `group` scope), `null` for anything else. */
+export function componentPrefix(value: Json): string | null {
+  return stateOf(value)?.addressPrefix ?? null;
+}
+
+/** A component in `dependsOn` cannot contain the dependent: it would depend on itself (12 § B5). */
+export function checkNotInside(dependsOn: Json[], address: string, what: string, origin: Json): void {
+  for (const dep of dependsOn) {
+    const prefix = componentPrefix(dep);
+    if (prefix !== null && address.startsWith(prefix + "/")) {
+      throw new BuldozError(
+        `${what} '${address}' cannot depend on component '${prefix}', which contains it`,
+        origin,
+        "fe.invalid_option",
+      );
+    }
+  }
+}
+
+/** Addresses of the resources declared under the component at `prefix` so far, nested ones included, sorted. */
+export function resourcesUnder(prefix: string): string[] {
+  return [...program().resources.keys()].filter((a: string) => a.startsWith(prefix + "/")).sort(compare);
+}
+
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** When synth ends: each component a resource depends on becomes the addresses of the resources under it. */
+export function expandComponentDependencies(): void {
+  for (const state of program().resources.values() as Iterable<ResourceState>) {
+    if (!state.dependsOnComponents?.length) continue;
+    const lifecycle = state.node.lifecycle ?? {};
+    const addresses = new Set<string>(lifecycle.depends_on ?? []);
+    for (const prefix of state.dependsOnComponents) {
+      for (const address of resourcesUnder(prefix)) addresses.add(address);
+    }
+    if (addresses.size) {
+      lifecycle.depends_on = [...addresses].sort(compare);
+      state.node.lifecycle = lifecycle;
+    }
+  }
 }
 
 export function inheritedOptions(parent: Json): {

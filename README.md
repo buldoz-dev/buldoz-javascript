@@ -50,6 +50,9 @@ b.export("orders_arn", orders.arn);
 - `b.export(name, value)` declares an export (`exportValue` is the same function); module-level `export`s are
   not read. `b.group(name, opts?, fn)` is the anonymous component; `b.lookup(kind, args)` is a lock-backed
   lookup; `Config`, `StackReference`, `ComponentResource`, `secret`, `secretRef`, `nonsensitive` as in Pulumi.
+- Components: the `key` option gives a component the segment `name:key`, as a resource's; a component in
+  `dependsOn` stands for every resource under it (nested and later ones included); `component.providerFor(ns)`
+  is the provider its children get, `b.defaultProvider(ns)` the one a top-level resource gets (12 § B5).
 
 ## Data sources
 

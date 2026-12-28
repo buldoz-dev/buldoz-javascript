@@ -5,7 +5,7 @@
  */
 import { synth } from "../src/testing.ts";
 import type { Json } from "../src/state.ts";
-import { RpcError } from "../src/errors.ts";
+import { BuldozError, RpcError } from "../src/errors.ts";
 import { REPO } from "./host.ts";
 
 function assertEquals(actual: unknown, wanted: unknown): void {
@@ -168,4 +168,51 @@ Deno.test("the entry's declarations run again on a second call", async () => {
   const again = await synth(entry, { config: CONFIG, registries: { fake: BUNDLE } });
   assertEquals(again.resources, first.resources);
   assert(first.resources.length === 1);
+});
+
+Deno.test("components: a key, depends on a component, providerFor (12 § B5)", async () => {
+  const entry = await program({
+    "main.ts": `
+      import * as b from "@buldoz-dev/buldoz";
+      const { fake } = b.providers;
+      class Net extends b.ComponentResource {
+        inner: b.ComponentResource;
+        constructor(name: string, opts: b.ResourceOptions = {}) {
+          super("acme:index:Net", name, {}, opts);
+          new fake.Tagged("a", { name: name + (opts.key ?? "") }, { parent: this });
+          this.inner = new b.ComponentResource("acme:index:Inner", "in", {}, { parent: this });
+        }
+      }
+      const second = new fake.Provider("second", { region: "us-east-1", account: "000000000002" });
+      const eu = new Net("net", { key: "eu", providers: [second] });
+      new fake.Tagged("app", { name: "app" }, { dependsOn: eu, provider: eu.inner.providerFor("fake") });
+      new fake.Tagged("c", { name: "c" }, { parent: eu.inner });
+      new fake.Tagged("d", { name: "d" }, { provider: b.defaultProvider("fake") });
+    `,
+  });
+  const ir = await synth(entry, { config: CONFIG, registries: { fake: BUNDLE } });
+  const nodes = Object.fromEntries(ir.resources.map((r: Json) => [r.address, r]));
+  assertEquals(Object.keys(nodes).sort(), ["app", "d", "net:eu/a", "net:eu/in/c"]);
+  assertEquals(nodes.app.lifecycle, { depends_on: ["net:eu/a", "net:eu/in/c"] });
+  assertEquals([nodes.app.backend, nodes.d.backend], ["fake.second", "fake.default"]);
+});
+
+Deno.test("a component the resource is declared in cannot be in its dependsOn", async () => {
+  const entry = await program({
+    "main.ts": `
+      import * as b from "@buldoz-dev/buldoz";
+      const { fake } = b.providers;
+      const x = new b.ComponentResource("acme:index:X", "x");
+      const y = new b.ComponentResource("acme:index:Y", "y", {}, { parent: x, dependsOn: [x] });
+    `,
+  });
+  try {
+    await synth(entry, { config: CONFIG, registries: { fake: BUNDLE } });
+  } catch (error) {
+    if (!(error instanceof BuldozError)) throw error;
+    assert(error.message.includes("contains it"), error.message);
+    assertEquals(error.code, "fe.invalid_option");
+    return;
+  }
+  throw new Error("expected fe.invalid_option");
 });

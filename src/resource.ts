@@ -37,6 +37,8 @@ import { checkDeferredRequired, method, refuseHandle } from "./compound.ts";
 import { functionsOf, isFunctionRef } from "./functions.ts";
 import { arm, hello, type Json, program } from "./state.ts";
 import {
+  checkNotInside,
+  componentPrefix,
   componentsOf,
   inheritedOptions,
   movedFromAliases,
@@ -456,6 +458,7 @@ export interface ResourceState {
   provider: Provider;
   ref(path: Json[]): Json;
   filled?: Map<string, string>; // 12 § A9: property -> what filled it (set…/add…)
+  dependsOnComponents?: string[]; // 12 § B5: prefixes of the components in dependsOn, expanded when synth ends
 }
 
 const ATTRIBUTES: ProxyHandler<Resource> = {
@@ -652,6 +655,9 @@ function declare(
   };
   const lifecycle = lifecycleOf(info, opts, origin);
   if (Object.keys(lifecycle).length) node.lifecycle = lifecycle;
+  // 12 § B5: a component in dependsOn stands for the resources under it, expanded when synth ends
+  checkNotInside(opts.dependsOn, address, "resource", origin);
+  const dependsOnComponents = opts.dependsOn.map(componentPrefix).filter((p): p is string => p !== null);
   const aliases = aliasesOf(opts.aliases, resourceName, opts.key, prefix, origin);
   for (const [stack, previous] of inherited.aliasPrefixes) { // the parent component's previous prefixes
     const alias: Json = { address: `${previous}/${segment}`, ...(stack !== null ? { stack } : {}) };
@@ -680,6 +686,7 @@ function declare(
     info,
     node,
     provider,
+    ...(dependsOnComponents.length ? { dependsOnComponents } : {}),
     ref(path: Json[]): Json {
       const names = (current: Json[], key: string): string => info.childName(current, key) ?? key;
       return { $t: "ref", address, path: [...path], _names: names };
@@ -821,13 +828,15 @@ function lifecycleOf(info: TypeInfo, opts: Options, origin: Json): Record<string
   }
   if (opts.deleteBeforeReplace) out.create_before_destroy = false;
   if (opts.dependsOn.length) {
-    const addresses = opts.dependsOn.map((dep) => {
+    const addresses: string[] = [];
+    for (const dep of opts.dependsOn) {
+      if (componentPrefix(dep) !== null) continue; // its resources, when synth ends (expandComponentDependencies)
       if (!(dep instanceof Resource)) {
-        throw new BuldozError("dependsOn takes resources", origin, "fe.invalid_option");
+        throw new BuldozError("dependsOn takes resources and components", origin, "fe.invalid_option");
       }
-      return addressOf(dep);
-    });
-    out.depends_on = [...new Set(addresses)].sort();
+      addresses.push(addressOf(dep));
+    }
+    if (addresses.length) out.depends_on = [...new Set(addresses)].sort();
   }
   if (opts.customTimeouts) {
     const ir = timeoutsToIR(opts.customTimeouts);

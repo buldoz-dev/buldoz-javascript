@@ -24,7 +24,7 @@ import "./apply.ts"; // registers Output.apply
 export { addressOf, Provider, providers, Resource } from "./resource.ts";
 export type { Namespace, ProviderClass, ProviderRegistry, ResourceClass } from "./resource.ts";
 export type { PropertyHandle } from "./compound.ts";
-export { ComponentResource, group } from "./components.ts";
+export { ComponentResource, defaultProvider, group } from "./components.ts";
 export type { GroupOptions } from "./components.ts";
 export { Adopt, adopt, Stack } from "./options.ts";
 export type { Alias, CustomTimeouts, ResourceOptions } from "./options.ts";
